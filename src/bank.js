@@ -101,18 +101,19 @@ function drawDash() {
   $('bestc').hidden = !items.length; $('best').innerHTML = items.map(x => `<tr><td>${esc(x.n)}</td><td>${x.a.length}${x.a.length < 3 ? ' <span class="mut">(peu de recul)</span>' : ''}</td><td class="${x.m >= 0 ? 'pos' : 'neg'}">${signed(x.m)}</td><td>${x.r == null ? '—' : signed(Math.round(x.r))}</td></tr>`).join('');
   $('hrows').innerHTML = hist.map((h, i) => `<tr><td class="mut">${h.date ? new Date(h.date).toLocaleDateString('fr-FR') : '—'}</td><td>${esc(h.name)}</td><td>${GOALS[h.goal][0]}</td>${['cost', 'spent'].map(f => `<td><input type="number" min="0" aria-label="${f === 'cost' ? 'Achat' : 'Runes'}" data-h="${i}" data-hf="${f}" value="${h[f] || ''}"></td>`).join('')}<td><select aria-label="Statut" data-h="${i}" data-hf="status">${[['vente', 'En vente'], ['vendu', 'Vendu'], ['garde', 'Gardé']].map(([a, t]) => `<option value="${a}" ${h.status === a ? 'selected' : ''}>${t}</option>`).join('')}</select></td><td><input type="number" min="0" aria-label="Prix de vente" data-h="${i}" data-hf="sold" value="${h.sold || ''}"></td><td class="${sold(h) ? gain(h) >= 0 ? 'pos' : 'neg' : ''}">${sold(h) ? signed(gain(h)) : '—'}</td><td><button class="link" data-del="${i}">Supprimer</button></td></tr>`).join('') || '<tr><td colspan="9" class="mut">Tes items apparaîtront ici à la fin de chaque FM.</td></tr>';
   $('idate').textContent = `${fmt(ITEMS.length)} items, vérifiés le ${ITEMS_DATE}`;
+  drawTips();
   $('ntries').textContent = fmt(tries.length);
 }
 $('hrows').addEventListener('change', e => { const d = e.target.dataset, h = hist[d.h]; if (!h) return; const o = { [d.hf]: d.hf === 'status' ? e.target.value : num(e.target.value) }; if (d.hf === 'sold' && o.sold) o.status = 'vendu'; upd(h, o); drawDash(); });
 $('hrows').addEventListener('click', e => { const i = e.target.dataset.del; if (i != null && confirm(`Supprimer « ${hist[i].name} » de l'historique ?`)) { hist.splice(i, 1); save('hist', hist); drawDash(); } });
-$('export').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 1, prices, pdates, psrc, hist, stats, tries })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+$('export').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 1, prices, pdates, psrc, hist, stats, tries, carnet })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
 $('import').onclick = () => $('ifile').click();
 $('ifile').onchange = async e => {
   try {
     const d = JSON.parse(await e.target.files[0].text()); if (d.app !== 'assistant-fm' || !Array.isArray(d.hist)) throw 0;
     if (!confirm(`Remplacer tes données actuelles par cette sauvegarde (${d.hist.length} items) ?`)) return;
     const nums = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, num(v)])); prices = nums(d.prices); pdates = nums(d.pdates); psrc = d.psrc || {}; hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
-    for (const [k, v] of Object.entries({ prices, pdates, psrc, hist, stats, tries })) save(k, v); view('dash'); say('Sauvegarde restaurée.');
+    if (d.carnet && typeof d.carnet === 'object') carnet = Object.fromEntries(Object.values(d.carnet).filter(c => c?.name).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: VERDICT[c.level] ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
+    for (const [k, v] of Object.entries({ prices, pdates, psrc, hist, stats, tries, carnet })) save(k, v); view('dash'); say('Sauvegarde restaurée.');
   } catch { say('Ce fichier n\'est pas une sauvegarde de l\'Assistant FM.'); } finally { e.target.value = ''; }
 };
-view('intro');

@@ -1,0 +1,55 @@
+// ---------- Idées d'items : sélection meta + carnet de prix ----------
+let carnet = load('carnet', {}), tranche = load('tranche', META.tranches.length - 1);
+const VERDICT = { yes: ['À tenter', 'bonne', 0], maybe: ['Risqué', 'moyenne', 1], wait: ['À compléter', '', 2], no: ['À éviter', 'faible', 4] };
+const flatN = s => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+const itemIndex = Object.fromEntries(ITEMS.map(i => [flatN(i[0]), i]));
+const statKeys = Object.keys(STATS);
+// Ce que la FM peut apporter à un item : écart de jet, difficulté, et type d'intérêt.
+function potential(name) {
+  const it = itemIndex[flatN(name)]; if (!it) return null;
+  const lines = it[2].map(([k, min, max]) => ({ key: statKeys[k], min, max, val: min, role: 'garder' })), span = lines.reduce((s, l) => s + (l.max > 0 ? (l.max - l.min) * Engine.W(l.key) : 0), 0), d = Engine.difficulty(lines, it[1]);
+  return { name: it[0], level: it[1], type: it[3], sale: it[4] !== 0, span, d, kind: span >= 10 ? 'jet' : 'exo' };
+}
+function selection(t) {
+  return t.items.map(([n, c]) => ({ ...potential(n), share: c / t.n })).filter(x => x.name && x.sale)
+    .map(x => ({ ...x, score: x.share * (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4) })).sort((a, b) => b.score - a.score).slice(0, 10);
+}
+const seen = c => c.t > 0, stale = c => !seen(c) || Date.now() - c.t > 3 * DAY, ago = t => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
+const ranked = () => Object.values(carnet).sort((a, b) => (VERDICT[a.level]?.[2] ?? 3) - (VERDICT[b.level]?.[2] ?? 3) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name));
+const toSurvey = () => Object.values(carnet).filter(stale).sort((a, b) => (a.t || 0) - (b.t || 0) || a.added - b.added);
+function follow(name) { const p = potential(name), n = p?.name || name; if (!carnet[n]) carnet[n] = { name: n, lvl: p?.level || 0, added: Date.now(), t: 0, hist: [] }; save('carnet', carnet); }
+// Nom exact malgré une petite erreur de lecture.
+const canon = n => itemIndex[flatN(n)]?.[0] || ITEMS.find(i => Market.same(i[0], n))?.[0] || n;
+// Chaque étude de l'HDV met le carnet à jour toute seule.
+function noteStudy() {
+  if (!study || (!study.offers.length && !study.sales)) return;
+  const a = Market.assess({ ...study, prices }), n = canon(study.name); follow(n); const c = carnet[n];
+  Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0 });
+  const day = new Date().toISOString().slice(0, 10), last = c.hist.at(-1); if (last?.[0] === day) c.hist.pop(); c.hist = [...c.hist, [day, Math.round(c.floor), c.median]].slice(-60);
+  save('carnet', carnet);
+}
+const nextUp = () => toSurvey().find(c => !study || !Market.same(c.name, study.name));
+const pill = c => { const v = VERDICT[c.level]; return !seen(c) ? '<span class="mut">prix à relever</span>' : `<span class="pill ${v?.[1] || ''}">${v?.[0] || '—'}</span>`; };
+function drawIdeas() {
+  tranche = Math.max(0, Math.min(META.tranches.length - 1, tranche | 0)); const t = META.tranches[tranche], sel = selection(t);
+  $('tranches').innerHTML = META.tranches.map((x, i) => `<button data-tr="${i}" aria-pressed="${i === tranche}">${x.min === x.max ? x.min : `${x.min} à ${x.max}`}</button>`).join('');
+  $('msrc').textContent = `D'après ${t.n} builds publics récents de DofusRoom, relevés le ${META.date}. L'échantillon est petit : c'est une tendance, pas une vérité.`;
+  $('meta').innerHTML = sel.map(x => { const c = carnet[x.name]; return `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span></td><td><div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.round(x.share * 100)} %</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${c ? pill(c) : `<button data-fol="${esc(x.name)}">Suivre</button>`}</td></tr>`; }).join('') || '<tr><td>Pas assez de données pour ce niveau.</td></tr>';
+  const all = ranked(), need = toSurvey();
+  $('ctitle').textContent = `Mon carnet (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
+  $('survey').disabled = !need.length;
+  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}</td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
+  $('ctable').hidden = !all.length;
+}
+$('idees').addEventListener('click', e => {
+  const d = e.target.dataset;
+  if (d.tr != null) { tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) { delete carnet[d.unf]; save('carnet', carnet); } else return;
+  drawIdeas();
+});
+$('folall').onclick = () => { selection(META.tranches[tranche]).forEach(x => follow(x.name)); drawIdeas(); };
+$('survey').onclick = () => { study = null; $('hdv').click(); };
+function drawTips() {
+  const best = ranked().filter(c => ['yes', 'maybe'].includes(c.level) && c.budget > 0).slice(0, 3);
+  $('tips').innerHTML = best.map(c => `<div class="jr"><span><b>${esc(c.name)}</b> <span class="mut">relevé ${ago(c.t)}</span></span><span style="margin-left:auto">${pill(c)} achat ${fmt(c.floor)}, beau jet ${fmt(c.target)}</span></div>`).join('') || '<p class="mut">Relève les prix de quelques items pour voir ici les plus prometteurs.</p>';
+}
+view('intro');

@@ -1,7 +1,7 @@
 name: Mise à jour et mise en ligne
 on:
   push: { branches: [main] }
-  schedule: [{ cron: '23 14 * * 3' }] # chaque mercredi
+  schedule: [{ cron: '23 14 * * *' }] # chaque jour
   workflow_dispatch:
 permissions: { contents: write, pages: write, id-token: write }
 concurrency: { group: site }
@@ -17,14 +17,20 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Nouveaux items et modifications
         if: github.event_name != 'push'
-        run: python3 tools/maj.py | tee maj.txt
+        run: |
+          # Items et runes : le mercredi, ou à la demande
+          if [ '${{ github.event_name }}' = workflow_dispatch ] || [ "$(date +%u)" = 3 ]; then python3 tools/maj.py | tee maj.txt; else echo 'Items les plus portés' > maj.txt; fi
+      - name: Items les plus portés
+        if: github.event_name != 'push'
+        continue-on-error: true # DofusRoom indisponible : on garde la sélection précédente
+        run: python3 tools/meta.py
       - run: node --test test/*.test.js
       - name: Enregistrer les données
         if: github.event_name != 'push'
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/data.js src/items.js
+          git add src/data.js src/items.js src/meta.js
           git diff --cached --quiet || { git commit -F maj.txt; git push; }
       - run: node build.js
       - uses: actions/configure-pages@v5
