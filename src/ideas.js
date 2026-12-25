@@ -1,5 +1,13 @@
 // ---------- Idées d'items : sélection meta + carnet de prix ----------
-let carnet = load('carnet', {}), tranche = load('tranche', META.tranches.length - 1);
+const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
+// Les items suivis sont les mêmes partout ; seuls leurs prix dépendent du serveur.
+function loadCarnet() {
+  const mine = cleanCarnet(load('carnet', {}));
+  for (const s of SERVERS) if (s !== server) for (const c of Object.values(cleanCarnet(load('carnet', {}, s)))) mine[c.name] ||= { name: c.name, lvl: c.lvl, added: c.added, t: 0, hist: [] };
+  return mine;
+}
+function unfollow(name) { for (const s of SERVERS) { const c = load('carnet', null, s); if (c?.[name]) { delete c[name]; localStorage.setItem(skey('carnet', s), JSON.stringify(c)); } } delete carnet[name]; save('carnet', carnet); }
+let carnet = loadCarnet(), tranche = load('tranche', META.tranches.length - 1);
 const VERDICT = { yes: ['À tenter', 'bonne', 0], maybe: ['Risqué', 'moyenne', 1], wait: ['À compléter', '', 2], no: ['À éviter', 'faible', 4] };
 const flatN = s => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
 const itemIndex = Object.fromEntries(ITEMS.map(i => [flatN(i[0]), i]));
@@ -12,7 +20,8 @@ function potential(name) {
 }
 function selection(t) {
   return t.items.map(([n, c]) => ({ ...potential(n), share: c / t.n })).filter(x => x.name && x.sale)
-    .map(x => ({ ...x, score: x.share * (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4) })).sort((a, b) => b.score - a.score).slice(0, 10);
+    .map(x => ({ ...x, guide: (GUIDE[x.name] || []).filter(([a, b]) => a <= t.max && b >= t.min) }))
+    .map(x => ({ ...x, score: (x.guide.length ? 1.25 : 1) * x.share * (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4) })).sort((a, b) => b.score - a.score).slice(0, 10);
 }
 const seen = c => c.t > 0, stale = c => !seen(c) || Date.now() - c.t > 3 * DAY, ago = t => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
 const ranked = () => Object.values(carnet).sort((a, b) => (VERDICT[a.level]?.[2] ?? 3) - (VERDICT[b.level]?.[2] ?? 3) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name));
@@ -34,16 +43,16 @@ function drawIdeas() {
   tranche = Math.max(0, Math.min(META.tranches.length - 1, tranche | 0)); const t = META.tranches[tranche], sel = selection(t);
   $('tranches').innerHTML = META.tranches.map((x, i) => `<button data-tr="${i}" aria-pressed="${i === tranche}">${x.min === x.max ? x.min : `${x.min} à ${x.max}`}</button>`).join('');
   $('msrc').textContent = `D'après ${t.n} builds publics récents de DofusRoom, relevés le ${META.date}. L'échantillon est petit : c'est une tendance, pas une vérité.`;
-  $('meta').innerHTML = sel.map(x => { const c = carnet[x.name]; return `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span></td><td><div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.round(x.share * 100)} %</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${c ? pill(c) : `<button data-fol="${esc(x.name)}">Suivre</button>`}</td></tr>`; }).join('') || '<tr><td>Pas assez de données pour ce niveau.</td></tr>';
+  $('meta').innerHTML = sel.map(x => { const c = carnet[x.name]; return `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span>${x.guide.length ? `<br><span class="src2">Aussi cité par Guidactik (${esc([...new Set(x.guide.map(g => g[2]))].join(', '))})</span>` : ''}</td><td><div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.round(x.share * 100)} %</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${c ? pill(c) : `<button data-fol="${esc(x.name)}">Suivre</button>`}</td></tr>`; }).join('') || '<tr><td>Pas assez de données pour ce niveau.</td></tr>';
   const all = ranked(), need = toSurvey();
-  $('ctitle').textContent = `Mon carnet (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
+  $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
   $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}</td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
   const d = e.target.dataset;
-  if (d.tr != null) { tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) { delete carnet[d.unf]; save('carnet', carnet); } else return;
+  if (d.tr != null) { tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) unfollow(d.unf); else return;
   drawIdeas();
 });
 $('folall').onclick = () => { selection(META.tranches[tranche]).forEach(x => follow(x.name)); drawIdeas(); };

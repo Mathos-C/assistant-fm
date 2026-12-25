@@ -30,8 +30,8 @@ function drawPrices() {
   document.querySelectorAll('[data-p]').forEach(i => { if (i !== document.activeElement) i.value = prices[i.dataset.p] ?? ''; });
   document.querySelectorAll('[data-age]').forEach(e => { const [t, o] = age(e.dataset.age); e.textContent = (o ? '⚠ ' : '') + t; e.className = 'src' + (o ? ' o' : ''); });
   const last = plast.length ? 'Derniers prix lus : ' + plast.map(n => `${n} ${fmt(prices[n])}`).join(', ') + '.' : '';
-  if (S) { const m = toUpdate(), t = runeList().length; $('gtitle').textContent = m.length ? `${m.length} prix sur ${t} à mettre à jour` : 'Tous les prix sont à jour'; $('go').textContent = m.length ? 'Continuer sans tout mettre à jour' : 'C\'est parti, on forgemage'; $('glast').textContent = eye() + ' ' + last; }
-  $('pinfo').textContent = `${ALL.filter(r => fresh(r.name)).length} prix à jour sur ${ALL.length}. ${pricing ? eye() + ' ' : ''}${last}`; $('pscan').textContent = pricing ? 'Arrêter la lecture' : 'Lire les prix dans l\'HDV'; badge(); pipDraw();
+  if (S) { const m = toUpdate(), t = runeList().length; $('gtitle').textContent = m.length ? `${m.length} prix sur ${t} à mettre à jour sur ${server}` : `Tous les prix sont à jour sur ${server}`; $('go').textContent = m.length ? 'Continuer sans tout mettre à jour' : 'C\'est parti, on forgemage'; $('glast').textContent = eye() + ' ' + last; }
+  $('pinfo').textContent = `${server} : ${ALL.filter(r => fresh(r.name)).length} prix à jour sur ${ALL.length}. ${pricing ? eye() + ' ' : ''}${last}`; $('pscan').textContent = pricing ? 'Arrêter la lecture' : 'Lire les prix dans l\'HDV'; badge(); pipDraw();
 }
 function badge() { const n = ALL.filter(r => !fresh(r.name)).length; $('nold').textContent = n ? `(${n} à mettre à jour)` : ''; }
 function drawBank() {
@@ -42,7 +42,7 @@ function openGate() { live = false; view('gate'); pricing = true; pseen = null; 
 const eye = () => !video ? 'Partage d\'abord l\'écran du jeu dans l\'appli.' : pseen == null ? 'Je cherche l\'HDV runes sur ton écran…' : !pseen ? 'Je ne vois pas la liste de l\'HDV runes. Affiche-la en entier, et place cet overlay à côté, pas dessus.' : `${pseen} rune${pseen > 1 ? 's' : ''} vue${pseen > 1 ? 's' : ''} à l'écran. Fais défiler la liste lentement.`;
 function priceCard() {
   const gate = flowView === 'gate' && !$('gate').hidden, list = gate ? toUpdate() : ALL.filter(r => !fresh(r.name));
-  return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? 'Lus : ' + esc(plast.map(n => `${n} ${fmt(prices[n])}`).join(', ')) : ''}</p></div>`;
+  return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix · ${esc(server)}</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? 'Lus : ' + esc(plast.map(n => `${n} ${fmt(prices[n])}`).join(', ')) : ''}</p></div>`;
 }
 document.addEventListener('change', e => { const n = e.target.dataset?.p; if (n) { setPrice(n, +e.target.value, 'main'); drawPrices(); } });
 $('pq').oninput = $('pold').onchange = () => drawBank();
@@ -63,11 +63,11 @@ setInterval(priceTick, 200);
 // ---------- Historique et tableau de bord ----------
 const TAX = 0.98, gkey = g => GOALS[g] ? g : Object.keys(GOALS).find(k => String(g).includes(GOALS[k][0])) || 'revente';
 const num = v => Number.isFinite(+v) ? +v : 0;
-const clean = h => ({ id: String(h.id || Math.random().toString(36).slice(2)), name: String(h.name || 'Item'), goal: gkey(h.goal), cost: num(h.cost), spent: num(h.spent), sold: num(h.sold), status: ['vente', 'vendu', 'garde'].includes(h.status) ? h.status : h.sold ? 'vendu' : 'vente', date: num(h.date), soldAt: num(h.soldAt || (h.sold ? h.date : 0)), count: h.count && typeof h.count === 'object' ? h.count : {} });
+const clean = h => ({ id: String(h.id || Math.random().toString(36).slice(2)), name: String(h.name || 'Item'), srv: SERVERS.includes(h.srv) ? h.srv : 'Dakal', goal: gkey(h.goal), cost: num(h.cost), spent: num(h.spent), sold: num(h.sold), status: ['vente', 'vendu', 'garde'].includes(h.status) ? h.status : h.sold ? 'vendu' : 'vente', date: num(h.date), soldAt: num(h.soldAt || (h.sold ? h.date : 0)), count: h.count && typeof h.count === 'object' ? h.count : {} });
 hist = hist.map(clean); save('hist', hist);
 const inv = h => h.cost + h.spent, sold = h => h.status === 'vendu' && h.sold > 0, gain = h => h.sold * TAX - inv(h);
 function record() {
-  const h = clean({ name: S.name, goal: S.goal, cost: S.cost, spent: S.spent, date: Date.now(), count: S.count });
+  const h = clean({ srv: server, name: S.name, goal: S.goal, cost: S.cost, spent: S.spent, date: Date.now(), count: S.count });
   hist.unshift(h); save('hist', hist); live = false; S = null; advice = null; return h;
 }
 let last = null;
@@ -79,10 +79,13 @@ $('end').onclick = () => {
 $('bstat').onchange = $('bsold').onchange = e => { if (!last) return; if (e.target.id === 'bsold' && +e.target.value) $('bstat').value = 'vendu'; upd(last, { status: $('bstat').value, sold: num($('bsold').value) }); };
 function upd(h, o) { Object.assign(h, o); if (sold(h)) h.soldAt ||= Date.now(); else h.soldAt = 0; save('hist', hist); }
 const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n)), short = n => Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : Math.abs(n) >= 1e4 ? Math.round(n / 1e3) + ' k' : fmt(n);
+let allSrv = false;
 function drawDash() {
-  const v = hist.filter(sold), sum = (a, f) => a.reduce((t, x) => t + f(x), 0), tot = sum(v, gain), put = sum(v, inv), wait = hist.filter(h => h.status === 'vente'), win = v.filter(h => gain(h) > 0).length;
+  const H = hist.filter(h => allSrv || h.srv === server);
+  $('dsrv').innerHTML = [[false, server], [true, 'Tous les serveurs']].map(([a, t]) => `<button data-all="${a ? 1 : ''}" aria-pressed="${allSrv === a}">${esc(t)}</button>`).join('');
+  const v = H.filter(sold), sum = (a, f) => a.reduce((t, x) => t + f(x), 0), tot = sum(v, gain), put = sum(v, inv), wait = H.filter(h => h.status === 'vente'), win = v.filter(h => gain(h) > 0).length;
   const k = (t, b, s, c = '') => `<div class="kpi"><span>${t}</span><b class="${c}">${b}</b><small>${s}</small></div>`;
-  $('kpis').innerHTML = k('Bénéfice réalisé', v.length ? signed(tot) : '—', `sur ${v.length} vente${v.length > 1 ? 's' : ''}`, tot > 0 ? 'pos' : tot < 0 ? 'neg' : '') + k('Ventes gagnantes', v.length ? Math.round(win / v.length * 100) + ' %' : '—', v.length ? `${win} sur ${v.length}` : 'aucune vente') + k('Rendement', put ? signed(Math.round(tot / put * 100)) + ' %' : '—', 'bénéfice / investi') + k('Kamas immobilisés', fmt(sum(wait, inv)), `${wait.length} item${wait.length > 1 ? 's' : ''} en vente`) + k('Runes par FM', hist.length ? fmt(sum(hist, h => h.spent) / hist.length) : '—', 'dépense moyenne');
+  $('kpis').innerHTML = k('Bénéfice réalisé', v.length ? signed(tot) : '—', `sur ${v.length} vente${v.length > 1 ? 's' : ''}`, tot > 0 ? 'pos' : tot < 0 ? 'neg' : '') + k('Ventes gagnantes', v.length ? Math.round(win / v.length * 100) + ' %' : '—', v.length ? `${win} sur ${v.length}` : 'aucune vente') + k('Rendement', put ? signed(Math.round(tot / put * 100)) + ' %' : '—', 'bénéfice / investi') + k('Kamas immobilisés', fmt(sum(wait, inv)), `${wait.length} item${wait.length > 1 ? 's' : ''} en vente`) + k('Runes par FM', H.length ? fmt(sum(H, h => h.spent) / H.length) : '—', 'dépense moyenne');
   // Courbe du bénéfice cumulé
   const pts = [...v].sort((a, b) => a.soldAt - b.soldAt); let c = 0; const data = pts.map(h => ({ h, y: c += gain(h) }));
   if (data.length < 2) $('cline').innerHTML = '<p class="mut">La courbe apparaîtra à partir de deux ventes.</p>';
@@ -99,21 +102,39 @@ function drawDash() {
   const by = {}; for (const h of v) (by[h.name] ||= []).push(h);
   const items = Object.entries(by).map(([n, a]) => ({ n, a, m: sum(a, gain) / a.length, r: sum(a, inv) ? sum(a, gain) / sum(a, inv) * 100 : null })).sort((a, b) => b.m - a.m);
   $('bestc').hidden = !items.length; $('best').innerHTML = items.map(x => `<tr><td>${esc(x.n)}</td><td>${x.a.length}${x.a.length < 3 ? ' <span class="mut">(peu de recul)</span>' : ''}</td><td class="${x.m >= 0 ? 'pos' : 'neg'}">${signed(x.m)}</td><td>${x.r == null ? '—' : signed(Math.round(x.r))}</td></tr>`).join('');
-  $('hrows').innerHTML = hist.map((h, i) => `<tr><td class="mut">${h.date ? new Date(h.date).toLocaleDateString('fr-FR') : '—'}</td><td>${esc(h.name)}</td><td>${GOALS[h.goal][0]}</td>${['cost', 'spent'].map(f => `<td><input type="number" min="0" aria-label="${f === 'cost' ? 'Achat' : 'Runes'}" data-h="${i}" data-hf="${f}" value="${h[f] || ''}"></td>`).join('')}<td><select aria-label="Statut" data-h="${i}" data-hf="status">${[['vente', 'En vente'], ['vendu', 'Vendu'], ['garde', 'Gardé']].map(([a, t]) => `<option value="${a}" ${h.status === a ? 'selected' : ''}>${t}</option>`).join('')}</select></td><td><input type="number" min="0" aria-label="Prix de vente" data-h="${i}" data-hf="sold" value="${h.sold || ''}"></td><td class="${sold(h) ? gain(h) >= 0 ? 'pos' : 'neg' : ''}">${sold(h) ? signed(gain(h)) : '—'}</td><td><button class="link" data-del="${i}">Supprimer</button></td></tr>`).join('') || '<tr><td colspan="9" class="mut">Tes items apparaîtront ici à la fin de chaque FM.</td></tr>';
+  $('hrows').innerHTML = hist.map((h, i) => !H.includes(h) ? '' : `<tr><td class="mut">${h.date ? new Date(h.date).toLocaleDateString('fr-FR') : '—'}</td><td>${esc(h.name)}${allSrv ? `<br><span class="mut">${esc(h.srv)}</span>` : ''}</td><td>${GOALS[h.goal][0]}</td>${['cost', 'spent'].map(f => `<td><input type="number" min="0" aria-label="${f === 'cost' ? 'Achat' : 'Runes'}" data-h="${i}" data-hf="${f}" value="${h[f] || ''}"></td>`).join('')}<td><select aria-label="Statut" data-h="${i}" data-hf="status">${[['vente', 'En vente'], ['vendu', 'Vendu'], ['garde', 'Gardé']].map(([a, t]) => `<option value="${a}" ${h.status === a ? 'selected' : ''}>${t}</option>`).join('')}</select></td><td><input type="number" min="0" aria-label="Prix de vente" data-h="${i}" data-hf="sold" value="${h.sold || ''}"></td><td class="${sold(h) ? gain(h) >= 0 ? 'pos' : 'neg' : ''}">${sold(h) ? signed(gain(h)) : '—'}</td><td><button class="link" data-del="${i}">Supprimer</button></td></tr>`).join('') || '<tr><td colspan="9" class="mut">Tes items apparaîtront ici à la fin de chaque FM.</td></tr>';
   $('idate').textContent = `${fmt(ITEMS.length)} items, vérifiés le ${ITEMS_DATE}`;
   drawTips();
   $('ntries').textContent = fmt(tries.length);
 }
 $('hrows').addEventListener('change', e => { const d = e.target.dataset, h = hist[d.h]; if (!h) return; const o = { [d.hf]: d.hf === 'status' ? e.target.value : num(e.target.value) }; if (d.hf === 'sold' && o.sold) o.status = 'vendu'; upd(h, o); drawDash(); });
 $('hrows').addEventListener('click', e => { const i = e.target.dataset.del; if (i != null && confirm(`Supprimer « ${hist[i].name} » de l'historique ?`)) { hist.splice(i, 1); save('hist', hist); drawDash(); } });
-$('export').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 1, prices, pdates, psrc, hist, stats, tries, carnet })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+const PER = srv => ({ prices: load('prices', {}, srv), pdates: load('pdates', {}, srv), psrc: load('psrc', {}, srv), carnet: load('carnet', {}, srv) });
+$('export').onclick = () => { const servers = Object.fromEntries(SERVERS.map(s => [s, PER(s)]).filter(([, d]) => Object.values(d).some(o => Object.keys(o).length))), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 2, server, servers, hist, stats, tries })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
 $('import').onclick = () => $('ifile').click();
 $('ifile').onchange = async e => {
   try {
     const d = JSON.parse(await e.target.files[0].text()); if (d.app !== 'assistant-fm' || !Array.isArray(d.hist)) throw 0;
     if (!confirm(`Remplacer tes données actuelles par cette sauvegarde (${d.hist.length} items) ?`)) return;
-    const nums = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, num(v)])); prices = nums(d.prices); pdates = nums(d.pdates); psrc = d.psrc || {}; hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
-    if (d.carnet && typeof d.carnet === 'object') carnet = Object.fromEntries(Object.values(d.carnet).filter(c => c?.name).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: VERDICT[c.level] ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
-    for (const [k, v] of Object.entries({ prices, pdates, psrc, hist, stats, tries, carnet })) save(k, v); view('dash'); say('Sauvegarde restaurée.');
+    const nums = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, num(v)]));
+    // Les anciennes sauvegardes n'avaient pas de serveur : elles viennent de Dakal.
+    const all = d.servers || { Dakal: d };
+    for (const srv of SERVERS) { const x = all[srv]; for (const k of SCOPED) if (!x) localStorage.removeItem(skey(k, srv)); else localStorage.setItem(skey(k, srv), JSON.stringify(k === 'carnet' ? cleanCarnet(x.carnet) : k === 'psrc' ? x.psrc || {} : nums(x[k]))); }
+    hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
+    for (const [k, v] of Object.entries({ hist, stats, tries })) save(k, v); setServer(SERVERS.includes(d.server) ? d.server : server); view('dash'); say('Sauvegarde restaurée.');
   } catch { say('Ce fichier n\'est pas une sauvegarde de l\'Assistant FM.'); } finally { e.target.value = ''; }
+};
+$('dsrv').onclick = e => { if (e.target.dataset.all == null) return; allSrv = !!e.target.dataset.all; drawDash(); };
+
+// ---------- Serveur ----------
+function setServer(s) {
+  server = s; save('server', s); prices = load('prices', {}); pdates = load('pdates', {}); psrc = load('psrc', {}); carnet = loadCarnet();
+  pcand = {}; plast = []; pseen = null; study = null; studies = {}; plan = null; $('srv').value = s;
+}
+$('srv').innerHTML = SERVERS.map(s => `<option>${esc(s)}</option>`).join(''); $('srv').value = server;
+$('srv').onchange = e => {
+  if (S?.started) { e.target.value = server; return say(`Termine d'abord la FM en cours sur ${server} : ses prix de runes en dépendent.`); }
+  const was = pricing; setServer(e.target.value); const v = document.body.dataset.view; view(v);
+  if (v === 'gate') openGate(); else if (v === 'etude') drawStudy(); else if (v === 'prix' && was) { pricing = true; drawPrices(); }
+  say(`Serveur ${server} : ses prix de runes et son carnet sont chargés.`);
 };

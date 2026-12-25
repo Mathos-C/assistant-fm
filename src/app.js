@@ -7,9 +7,17 @@ const ocrOptions = () => ({
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmt = n => Math.round(n || 0).toLocaleString('fr-FR');
-const load = (k, d) => { try { return JSON.parse(localStorage.getItem('fm.' + k)) ?? d; } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem('fm.' + k, JSON.stringify(v)); } catch { say('Impossible d\'enregistrer dans ce navigateur.'); } };
+// Prix des runes et carnet : un jeu de données par serveur. Le reste est commun.
+const SERVERS = ['Dakal', 'Draconiros', 'Brial', 'Hell Mina', 'Imagiro', 'Kourial', 'Mikhal', 'Ombre', 'Orukam', 'Rafal', 'Salar', 'Tal Kasha', 'Tylezia'], SCOPED = ['prices', 'pdates', 'psrc', 'carnet'];
+let server = 'Dakal';
+const skey = (k, srv = server) => 'fm.' + (SCOPED.includes(k) ? srv + '.' : '') + k;
+const load = (k, d, srv) => { try { return JSON.parse(localStorage.getItem(skey(k, srv))) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(skey(k), JSON.stringify(v)); } catch { say('Impossible d\'enregistrer dans ce navigateur.'); } };
 const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête tôt.'], beau: ['Beau jet', 'Viser le maximum sur les stats à garder.'], over: ['Over', 'Dépasser le max d\'une stat, en sacrifiant les autres.'], exo: ['Exo', 'Ajouter une stat absente (PA, PM, PO…). Très cher.'] };
+{ // Avant la version 1.11, tout était mélangé : ces données viennent de Dakal.
+  const s = load('server'); if (SERVERS.includes(s)) server = s;
+  else try { for (const k of SCOPED) { const v = localStorage.getItem('fm.' + k); if (v && !localStorage.getItem(skey(k, 'Dakal'))) localStorage.setItem(skey(k, 'Dakal'), v); } localStorage.setItem('fm.server', '"Dakal"'); } catch { /* stockage indisponible */ }
+}
 let S = null, prices = load('prices', {}), pdates = load('pdates', {}), hist = load('hist', []), stats = load('stats', {}), tries = load('tries', []);
 let pricing = false, studying = false, study = null, studies = {}, plan = null;
 let video = null, anchor = null, live = false, pip = null, advice = null, lastPrint = '', cand = null, busy = false, missing = 0;
@@ -112,7 +120,7 @@ function played() {
   return advice?.kind === 'rune' ? advice.rune : null;
 }
 const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / 0.98);
-function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name)?.sold || 0 : 0; }
+function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
 const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
 let flowView = 'intro', path = 'fm';
@@ -260,7 +268,7 @@ const k0 = n => n == null ? '—' : fmt(n);
 function studyCard() {
   const a = Market.assess({ ...(study || {}), prices });
   const n = study ? study.offers.filter(o => o.jet).length : 0;
-  return `<div class="adv ${a.level}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
+  return `<div class="adv ${a.level}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
   <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>Médian vendu</span><b>${k0(study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
   ${a.target ? `<div class="foot"><div><span>Beau jet dès</span><b>${fmt(a.target)}</b></div><div><span>Runes maximum</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Runes sans échec</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${nextUp() ? `<p><b>${a.level === 'wait' && study ? 'Ensuite' : 'À relever'} :</b> ${esc(nextUp().name)}</p>` : ''}</div>`;
 }
