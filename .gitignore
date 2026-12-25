@@ -1,0 +1,7 @@
+node_modules/
+dist/
+maj.txt
+# Captures d'écran : jamais publiées (pseudo, chat, kamas)
+*.png
+*.webp
+*.jpg

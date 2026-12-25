@@ -1,0 +1,9 @@
+// 1) les données survivent-elles si on remplace ou déplace le fichier ? 2) ligne « Arme de chasse » lue ?
+const { chromium } = require('playwright'), fs = require('fs'), os = require('os'), path = require('path');
+(async () => { const d = fs.mkdtempSync(os.tmpdir() + '/fm-'), A = d + '/a/Assistant-FM.html', B = d + '/b/Assistant-FM (1).html'; fs.mkdirSync(d + '/a'); fs.mkdirSync(d + '/b'); fs.copyFileSync('dist/Assistant-FM.html', A); fs.copyFileSync('dist/Assistant-FM.html', B);
+  const open = async f => { const c = await chromium.launchPersistentContext(d + '/profil'), p = await c.newPage(); await p.goto('file://' + encodeURI(f)); return [c, p]; };
+  let [c, p] = await open(A); await p.evaluate(() => setPrice('Vi', 42, 'main')); await p.waitForTimeout(1500); await c.close();
+  fs.appendFileSync(A, '<!-- nouvelle version -->');
+  for (const [n, f] of [['même nom, nouveau contenu', A], ['autre dossier, autre nom', B]]) { [c, p] = await open(f); console.log(n, ':', await p.evaluate(() => prices.Vi === 42 ? 'données gardées' : 'données PERDUES')); await c.close(); }
+  [c, p] = await open(A); const r = await p.evaluate(async u => { await Reader.init(ocrOptions()); const i = new Image(); i.src = u; await i.decode(); const c = document.createElement('canvas'); c.width = 2560; c.height = 1440; const g = c.getContext('2d'); g.fillStyle = '#223'; g.fillRect(0, 0, 2560, 1440); g.drawImage(i, 500, 300); g.drawImage(i, 286, 409, 180, 37, 786, 754, 634, 37); g.fillStyle = '#4c4f8c'; g.fillRect(790, 755, 620, 35); g.fillStyle = '#d0f080'; g.font = '15px sans-serif'; g.fillText('Arme de chasse', 969, 778); return Reader.read(c, await Reader.locate(c, 2560, 1440)); }, 'data:image/png;base64,' + fs.readFileSync('test/3.png').toString('base64'));
+  console.log(JSON.stringify(r.lines.at(-1)), 'non reconnues', r.unknown); await c.close(); })().catch(e => { console.log('FAIL', e.message.slice(0, 400)); process.exit(1); });

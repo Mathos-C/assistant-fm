@@ -1,0 +1,72 @@
+const t = require('node:test'), A = require('node:assert'), E = require('../src/engine.js');
+const L = (v, p, te, ea, ai) => [['Vitalité', v, 41, 50], ['Puissance', p, 16, 20], ['Dommages Terre', te, 7, 10], ['Dommages Eau', ea, 7, 10], ['Dommages Air', ai, 7, 10]].map(([key, val, min, max]) => ({ key, val, min, max }));
+const vi = E.runesOf('Vitalité')[0];
+t('rejoue les 9 runes Vi de la vraie capture : 46/18/10 rel 0 → 50/16/9 rel 1,2', () => {
+  // états successifs déduits de l'historique affiché en jeu
+  const S = [[46, 18, 10, 0], [46, 17, 10, 1], [46, 17, 10, 0], [40, 17, 10, .2], [45, 17, 9, 4.2], [50, 17, 9, 3.2], [50, 17, 9, 2.2], [50, 17, 9, 1.2], [50, 17, 9, .2], [50, 16, 9, 1.2]];
+  const types = S.slice(1).map((b, i) => { const a = S[i]; return E.explain(L(a[0], a[1], 9, 10, a[2]), L(b[0], b[1], 9, 10, b[2]), a[3], b[3], vi).type; });
+  A.deepEqual(types, ['EC', 'EC', 'EC', 'SN', 'SN', 'EC', 'EC', 'EC', 'EC']);
+});
+t('critique, lecture identique et cas ambigu', () => {
+  A.equal(E.explain(L(40, 18, 9, 10, 10), L(45, 18, 9, 10, 10), 2, 2, vi).type, 'SC');
+  A.equal(E.explain(L(40, 18, 9, 10, 10), L(40, 18, 9, 10, 10), 2, 2, vi), null);
+  A.equal(E.explain(L(40, 18, 9, 10, 10), L(40, 17, 9, 10, 9), 0, 0, vi).type, 'EC?');
+});
+const st = (o, goal = 'beau') => ({ lines: E.defaults(L(46, 18, 9, 10, 10), goal), reliquat: 0, goal, prices: {}, ...o });
+t('plafond 101', () => { A.equal(E.cap({ key: 'Sagesse', max: 30 }), 33); A.equal(E.cap({ key: 'Sagesse', max: 40 }), 40); A.equal(E.cap({ key: 'Portée', max: 1 }), 1); A.equal(E.cap({ key: 'Dommages Feu', max: 15 }), 20); });
+t('budget respecté', () => A.equal(E.next(st({ budget: 10, spent: 5, prices: Object.fromEntries(Object.values(STATS).flatMap(x => x.runes.map(r => [r[0], 100]))) })).kind, 'budget'));
+t('sans budget : aucune limite', () => A.equal(E.next(st({ budget: 0, spent: 1e9, prices: { Pui: 100 } })).kind, 'rune'));
+t('objectif atteint', () => A.equal(E.next({ ...st({}), lines: E.defaults(L(50, 20, 10, 10, 10), 'beau') }).kind, 'done'));
+t('reliquat : rune couverte = sans risque', () => { const n = E.next(st({ reliquat: 6 })); A.equal(n.kind, 'rune'); A.ok(n.rune.w <= 6 && n.safe); });
+t('exo proposé seulement quand l\'item est prêt', () => {
+  const s = st({ exo: { key: 'PA', target: 1 } }, 'exo');
+  A.notEqual(E.next(s).rune.name, 'Ga Pa');
+  s.lines = E.defaults(L(50, 20, 10, 10, 10), 'exo'); const n = E.next(s);
+  A.equal(n.rune.name, 'Ga Pa'); A.equal(n.odds.level, 'loterie');
+});
+t('grosse rune tombée : prudent la repasse d\'abord, risqué vide le reliquat', () => {
+  const lines = E.defaults([{ key: 'Vitalité', val: 30, min: 20, max: 40 }, { key: 'Invocations', val: 0, min: 1, max: 1 }], 'beau');
+  A.equal(E.next({ lines, reliquat: 27, goal: 'beau', prices: {} }).line, 'Invocations');
+  A.equal(E.next({ lines, reliquat: 27, goal: 'beau', style: 'risque', prices: {} }).line, 'Vitalité');
+});
+t('partie simulée : jamais de blocage ni de plafond dépassé', () => {
+  let seed = 1; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let g = 0; g < 300; g++) {
+    const goal = ['revente', 'beau', 'over', 'exo'][g % 4];
+    const s = st({ over: { key: 'Vitalité', target: 9999 }, exo: { key: '% Résistance Feu', target: 1 }, spent: 0, budget: 400, prices: Object.fromEntries(Object.values(STATS).flatMap(x => x.runes.map(r => [r[0], 1]))) }, goal);
+    let n, i = 0;
+    while ((n = E.next(s)).kind === 'rune') {
+      A.ok(++i <= 401, 'boucle'); s.spent += n.price;
+      let l = s.lines.find(x => x.key === n.line); if (!l) s.lines.push(l = { key: n.line, val: 0, min: 0, max: 0, target: 1, role: 'garder' });
+      A.ok(l.val + n.rune.amt <= E.cap(l), n.rune.name + ' ' + l.val);
+      const x = rnd(); if (x < .6) l.val += n.rune.amt;
+      if (x > .3) { let w = n.rune.w; const u = Math.min(w, s.reliquat); s.reliquat -= u; w -= u;
+        while (w > .01) { const c = s.lines.filter(y => y.val > 0 && y !== l); if (!c.length) break; const y = c[rnd() * c.length | 0]; y.val--; w -= E.W(y.key); }
+        if (w < 0) s.reliquat = Math.round((s.reliquat - w) * 100) / 100; }
+    }
+  }
+});
+t('ligne illisible ≠ stat perdue, mais une vraie chute est acceptée', () => {
+  const pui = E.runesOf('Puissance')[1], full = L(50, 16, 9, 10, 9);
+  A.equal(E.confirmsDrop(E.explain(full, L(50, 0, 9, 10, 9), 1.2, 1.2, pui)), false);
+  A.equal(E.explain(full, L(50, 19, 9, 10, 9), 1.2, 1.2, pui).type, 'SC');
+  const po = v => [{ key: 'Portée', val: v }, { key: 'Force', val: 20 }], fo = E.runesOf('Force')[1];
+  A.equal(E.confirmsDrop(E.explain(po(1), po(0), 0, 48, fo)), true);  // PO tombé : 51 − 3
+  A.equal(E.confirmsDrop(E.explain(po(1), po(0), 0, 48, null)), true); // rune non conseillée
+  A.equal(E.confirmsDrop(E.explain(po(1), po(0), 0, 0, fo)), false);
+});
+t('rune de chasse : proposée en exo, une seule fois', () => {
+  const s = { ...st({ exo: { key: 'Arme de chasse', target: 3 } }, 'exo'), lines: E.defaults(L(50, 20, 10, 10, 10), 'exo') };
+  A.equal(E.next(s).rune.name, 'Chasse'); A.equal(E.explain(s.lines, [...s.lines, { key: 'Arme de chasse', val: 1 }], 0, 0, null).type, 'SC');
+  s.lines.push({ key: 'Arme de chasse', val: 1, min: 0, max: 0, target: 1, role: 'garder' }); A.equal(E.next(s).kind, 'done');
+});
+t('item reconnu par ses min/max, avec son niveau', () => {
+  const i = E.identify(L(46, 18, 9, 10, 10)); A.match(i.name, /Wobot/i); A.ok(i.level > 0); A.equal(E.identify([{ key: 'PA', min: 5, max: 9 }, { key: 'Force', min: 1, max: 2 }]), null);
+});
+t('plus haut niveau et plus de lignes = plus difficile, et sacrifier aide', () => {
+  const mk = n => ['Vitalité', 'Force', 'Sagesse', 'Chance', 'Prospection', 'Tacle', 'Fuite', 'Soins'].slice(0, n).map(key => ({ key, val: 5, min: 5, max: 10, role: 'garder' })), d = (n, l) => E.difficulty(mk(n), l).d;
+  A.ok(d(5, 200) > d(5, 40)); A.ok(d(8, 100) > d(3, 100)); A.ok(E.difficulty(mk(8).map((l, i) => i > 3 ? { ...l, role: 'sacrifier' } : l), 200).d < d(8, 200));
+  A.equal(E.difficulty(mk(3), 20).label, 'Facile'); A.equal(E.difficulty(mk(8), 200).label, 'Difficile');
+  const l = { ...mk(5)[1], val: 8 }, r = E.runesOf('Force')[0], order = ['bonne', 'moyenne', 'faible'], li = mk(5).map(x => ({ ...x, val: 7 })); A.ok(order.indexOf(E.odds(li, l, r, 200).level) >= order.indexOf(E.odds(li, l, r, 10).level));
+  A.match(E.next({ lines: mk(8).map(x => ({ ...x, target: 10 })), level: 200, reliquat: 0, goal: 'beau', prices: {} }).warn.join(), /sacrifie/i);
+});

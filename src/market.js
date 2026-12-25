@@ -1,0 +1,141 @@
+// Étude de marché : lecture de l'HDV et verdict « est-ce que ça vaut le coup de FM ? »
+const Market = (() => {
+  const W = k => STATS[k].w, digits = t => { const d = (t || '').replace(/\D/g, ''); return d ? +d : null; };
+  const same = (a, b) => { const x = Reader.norm(a), y = Reader.norm(b); return x === y || Reader.dist(x, y) <= Math.max(1, Math.floor(x.length / 8)); };
+
+  // ---------- Verdict (calcul pur) ----------
+  // Qualité d'un jet, de 0 (tout au min) à 1 (tout au max), pondérée par le poids des stats.
+  function quality(jet, tpl) {
+    let got = 0, tot = 0; const special = [];
+    for (const t of tpl) {
+      const v = jet.find(j => j.key === t.key)?.val ?? 0, w = W(t.key);
+      if (t.max > t.min) { tot += (t.max - t.min) * w; got += Math.max(0, Math.min(t.max, v) - t.min) * w; }
+      if (v > t.max) special.push(`over ${t.key} ${v}`);
+    }
+    for (const j of jet) if (!tpl.some(t => t.key === j.key)) special.push(`exo ${j.key} ${j.val}`);
+    return { q: tot ? got / tot : 1, special };
+  }
+  function assess({ name, tpl, offers: all = [], sales, prices = {} }) {
+    // On FM un exemplaire à la fois : les lots ne servent de référence qu'à défaut d'offre à l'unité.
+    const singles = all.filter(o => o.lot === 1), lots = all.filter(o => o.lot > 1), offers = singles.length ? singles : all;
+    const todo = [], notes = [];
+    if (!tpl?.length) todo.push('Survole l\'item dans la liste de l\'HDV pour lire ses min/max (ou maintiens Ctrl sur une offre).');
+    if (!offers.length) todo.push('Ouvre l\'item pour afficher ses offres.');
+    else if (offers.filter(o => o.jet).length < Math.min(3, offers.length)) todo.push('Survole au moins 3 offres, deux ou trois secondes chacune, dont des moins chères et des plus chères.');
+    if (!sales) todo.push('Ouvre le « Cours du marché » (l\'icône de courbe) sur 30 jours.');
+    const perDay = sales ? sales.sold / sales.days : null, floor = offers.length ? Math.min(...offers.map(o => o.unit)) : null;
+    const rated = tpl?.length ? offers.filter(o => o.jet).map(o => ({ ...o, ...quality(o.jet, tpl) })) : [];
+    const base = { todo, notes, perDay, floor, rated };
+    if (floor && sales && floor > sales.median * 1.25) notes.push(`Les offres sont ${Math.round((floor / sales.median - 1) * 100)} % au-dessus du prix médian vendu : le prix peut retomber.`);
+    if (floor && sales && floor < sales.median * 0.8) notes.push(`La moins chère est ${Math.round((1 - floor / sales.median) * 100)} % sous le prix médian vendu : regarde son jet, c'est peut-être une bonne affaire.`);
+    if (lots.length) notes.push(`Cet item se vend aussi par lots, dès ${Math.round(Math.min(...lots.map(o => o.unit))).toLocaleString('fr-FR')} l'unité : beaucoup d'acheteurs ne regardent sans doute pas le jet.`);
+    for (const o of rated.filter(o => o.special.length)) notes.push(`${o.special.join(', ')} : affiché à ${o.unit.toLocaleString('fr-FR')}.`);
+    if (todo.length) return { ...base, level: 'wait', title: 'Étude en cours', why: '' };
+    if (perDay < 0.5) return { ...base, level: 'no', title: 'À éviter', why: 'Il se vend moins d\'une fois tous les deux jours : tes kamas resteraient bloqués.' };
+    const plain = rated.filter(o => !o.special.length), good = plain.filter(o => o.q >= 0.85);
+    if (!tpl.some(t => t.max > t.min)) return { ...base, level: 'no', title: 'Rien à améliorer', why: 'Toutes ses stats sont fixes : seul un over ou un exo changerait sa valeur.' };
+    if (!good.length) return { ...base, level: 'wait', title: 'Aucun beau jet lu', why: 'Survole aussi les offres plus chères. S\'il n\'y a vraiment aucun beau jet en vente, le prix à viser est inconnu : teste avec un seul exemplaire.' };
+    const target = Math.min(...good.map(o => o.unit)), room = Math.floor(target * 0.98 - floor);
+    if (target <= floor * 1.15) return { ...base, target, level: 'no', title: 'Ne le FM pas pour le jet', why: 'Un beau jet se vend presque au même prix que le moins cher. Tu paierais des runes pour rien. Seul un over ou un exo pourrait rapporter plus.' };
+    const budget = Math.floor(room * 0.7);
+    if (budget <= 0) return { ...base, target, level: 'no', title: 'À éviter', why: 'Après la taxe, il ne reste rien pour payer les runes.' };
+    // Coût plancher : monter du jet de l'offre la moins chère à 85 %, si toutes les runes passaient.
+    const buy = [...plain].sort((a, b) => a.unit - b.unit)[0]; let min = 0, missing = false;
+    for (const t of tpl) {
+      const need = t.min + (t.max - t.min) * 0.85 - (buy.jet.find(j => j.key === t.key)?.val ?? 0); if (need <= 0) continue;
+      const pp = STATS[t.key].runes.filter(([n]) => prices[n]).map(([n, a]) => prices[n] / a);
+      if (pp.length) min += need * Math.min(...pp); else missing = true;
+    }
+    // Plus l'item est difficile, plus il faut de marge pour les échecs.
+    const item = Engine.identify(tpl, name), diff = Engine.difficulty(tpl, item?.level); notes.push(`Difficulté ${diff.label.toLowerCase()} : ${diff.why.join(', ')}.`);
+    const lo = 1.5 * (0.8 + diff.d * 0.6), hi = 4 * (0.7 + diff.d);
+    const out = { ...base, diff, target, budget, buy: buy.unit, minCost: missing ? null : Math.round(min) };
+    if (missing) return { ...out, level: 'maybe', title: 'Possible, à chiffrer', why: 'L\'écart de prix est là, mais il manque des prix de runes pour estimer le coût.' };
+    if (min * lo > budget) return { ...out, level: 'no', title: 'Trop cher en runes', why: 'Même avec de la réussite, les runes mangeraient le bénéfice.' };
+    if (min * hi > budget) return { ...out, level: 'maybe', title: 'Risqué', why: 'Rentable seulement si les runes passent bien.' };
+    return { ...out, level: 'yes', title: 'Ça vaut le coup d\'essayer', why: 'L\'écart de prix laisse de la place pour plusieurs échecs.' };
+  }
+
+  // ---------- Lecture ----------
+  // Liste de l'HDV runes : nom + prix moyen, plusieurs runes d'un coup. at = position de « Nom ».
+  const plainName = n => Reader.norm(n.replace(/^\s*rune\s*(de\s+(?=chasse))?/i, '')).replace(/l/g, 'i');
+  let runeIndex = null;
+  function findRune(n) {
+    runeIndex ||= Object.fromEntries(Object.values(STATS).flatMap(s => s.runes.map(([r]) => [plainName(r), r])));
+    return runeIndex[plainName(n)] || null;
+  }
+  async function readList(src, at) {
+    const { x, y, U, H } = at, k = 2.6 / U, top = y + 15 * U, h = Math.min(H - top, 628 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k;
+    const names = await Reader.ocr(Reader.crop(src, x - 5 * U, top, 215 * U, h, k, true), 6), pr = await Reader.ocr(Reader.crop(src, x + 285 * U, top, 122 * U, h, k, true, true), 6, '0123456789 ');
+    const out = [];
+    for (const l of names.lines) {
+      const t = l.text.trim(); if (!/^rune\s/i.test(t) || /^rune de (?!chasse)/i.test(t)) continue;
+      const rune = findRune(t); if (!rune) continue;
+      const p = pr.lines.find(p => mid(p) - mid(l) > 2 * U && mid(p) - mid(l) < 19 * U), price = p && digits(p.text);
+      if (price) out.push({ rune, price });
+    }
+    return out;
+  }
+  async function read(src, W0, H0) {
+    const z = Math.max(1, Math.min(2, 3200 / W0)), full = await Reader.ocr(Reader.screen(src, W0, H0, z), 11), U = H0 / 1440, out = {};
+    const L = full.lines.map(l => ({ t: l.text.trim(), x: l.bbox.x0 / z, y: (l.bbox.y0 + l.bbox.y1) / 2 / z, words: l.words.map(w => ({ t: w.text, n: Reader.norm(w.text), x: w.bbox.x0 / z, y: (w.bbox.y0 + w.bbox.y1) / 2 / z })) }));
+    const words = L.flatMap(l => l.words.map((w, i) => ({ ...w, next: l.words[i + 1]?.n || '' })));
+    const cut = (x, y, w, h, line, noY) => Reader.crop(src, x, y, w, h, 2.6 / U, line, noY);
+    const title = async (x, y, w = 330) => (await Reader.ocr(cut(x - 5 * U, y - 13 * U, w * U, 26 * U), 7)).text.replace(/[^A-Za-zÀ-ÿ0-9'’ -]/g, '').trim();
+
+    const nom = words.find(w => w.n === 'nom' && words.some(p => /^niveau/.test(p.n) && Math.abs(p.y - w.y) < 9 * U && p.x - w.x > 150 * U && p.x - w.x < 290 * U));
+    if (nom) { out.listAt = { x: nom.x, y: nom.y, U, H: H0, W: W0 }; out.list = await readList(src, out.listAt); }
+    // Panneau des offres : en-tête « Lot … Prix »
+    const lot = words.find(w => w.n === 'lot' && words.some(p => p.n === 'prix' && Math.abs(p.y - w.y) < 9 * U && p.x - w.x > 150 * U && p.x - w.x < 290 * U));
+    if (lot) {
+      const top = lot.y + 14 * U, h = Math.min(H0 - top, 700 * U), k = 2.6 / U, mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k;
+      const lots = await Reader.ocr(cut(lot.x + 4 * U, top, 46 * U, h, true), 6, '01 '), pr = await Reader.ocr(cut(lot.x + 100 * U, top, 134 * U, h, true, true), 6, '0123456789 ');
+      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 1; g.canvas.height = Math.ceil(h);
+      g.drawImage(src, lot.x + 92 * U, top, 12 * U, h, 0, 0, 1, g.canvas.height); const px = g.getImageData(0, 0, 1, g.canvas.height).data;
+      out.offers = [];
+      for (const l of pr.lines) {
+        const y = mid(l), price = digits(l.text), m = lots.lines.find(o => Math.abs(mid(o) - y) < 12 * U), n = m && digits(m.text);
+        if (!price || ![1, 10, 100, 1000].includes(n)) continue;
+        const i = Math.round(y) * 4; out.offers.push({ lot: n, price, unit: price / n, lum: px[i] + px[i + 1] + px[i + 2] });
+      }
+      const s = out.offers.map(o => o.lum).sort((a, b) => a - b), med = s[s.length >> 1];
+      out.hover = out.offers.findIndex(o => o.lum > med + 45); out.name = await title(lot.x + 24 * U, lot.y - 118 * U);
+    }
+    // Infobulle : titre « EFFETS » seul, fermée par « POIDS »
+    for (const e of words.filter(w => /^EFFETS?$/.test(w.t) && !/^de?$/.test(w.next))) {
+      const end = words.filter(w => /^poid/.test(w.n) && Math.abs(w.x - e.x) < 14 * U && w.y > e.y).sort((a, b) => a.y - b.y)[0];
+      const lv = words.filter(w => /^niveau/.test(w.n) && w.y < e.y && w.x > e.x && w.x - e.x < 160 * U).sort((a, b) => b.y - a.y)[0];
+      if (!lv) continue;
+      const top = e.y + 16 * U, h = (end ? end.y - 14 * U : e.y + 300 * U) - top; if (h < 15 * U) continue;
+      const r = await Reader.ocr(cut(e.x + 38 * U, top, 300 * U, h), 6), stats = [], bad = []; let range = false;
+      for (const l of r.lines) {
+        const m = (Reader.CHASSE.test(l.text) ? '1 Arme de chasse' : l.text.trim()).match(/(-?\d+)\s*(?:[àa]\s*(-?\d+))?\s*(%?)\s*([^\d]{2,})/); if (!m) { if (/[A-Za-z]{4}/.test(l.text)) bad.push(l.text.trim()); continue; }
+        const key = Reader.matchStat(m[3] + m[4]); if (!key) { bad.push(l.text.trim()); continue; }
+        if (m[2]) range = true; stats.push({ key, val: +m[1], min: +m[1], max: +(m[2] ?? m[1]) });
+      }
+      if (stats.length) out.tip = { name: await title(lv.x, lv.y - 20 * U, 260), stats, range, bad };
+      break;
+    }
+    // Cours du marché : onglets « 24 heures / 30 jours / 360 jours »
+    const tab = L.find(l => /24\s*heures?/i.test(l.t) && /360/.test(l.t)) || L.find(l => /^24\s*heures?/i.test(l.t));
+    if (tab) {
+      const x = tab.words.find(w => /^24/.test(w.t))?.x ?? tab.x, y = tab.y, r = await Reader.ocr(cut(x + 505 * U, y - 13 * U, 575 * U, 26 * U, false, true), 7), t = r.text;
+      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 210; g.canvas.height = 20; g.drawImage(src, x, y - 10 * U, 210 * U, 20 * U, 0, 0, 210, 20);
+      const d = g.getImageData(0, 0, 210, 20).data, yellow = (a, b) => { let n = 0; for (let j = 0; j < 20; j++) for (let i = a; i < b; i++) { const q = (j * 210 + i) * 4; if (d[q] > 170 && d[q + 1] > 170 && d[q + 2] < 120) n++; } return n; };
+      const c = [[1, yellow(0, 66)], [30, yellow(76, 133)], [360, yellow(144, 209)]].sort((a, b) => b[1] - a[1])[0];
+      const med = t.match(/m.dian\D*([\d ]+)/i), avg = t.match(/moyen\D*([\d ]+)/i), sold = t.match(/([\d ]+)\s*art/i);
+      if (med && sold && c[1] > 5) out.sales = { median: digits(med[1]), mean: digits(avg?.[1]), sold: digits(sold[1]), days: c[0] };
+      out.salesName = await title(x + 116 * U, y - 126 * U, 500);
+      // Jour survolé sur la courbe : date, prix, « N objets vendus »
+      const o = words.find(w => /^objet/.test(w.n) && /^vendu/.test(w.next) && w.y > y), row = o && L.find(l => l.words.some(w => w.x === o.x) && Math.abs(l.y - o.y) < 6 * U);
+      if (row) {
+        const x0 = row.words.filter(w => w.x < o.x).map(w => w.x).sort((a, b) => a - b)[0] ?? o.x - 32 * U, rd = async (x, y, w) => (await Reader.ocr(cut(x, y - 13 * U, w * U, 26 * U, false, true), 7)).text;
+        const sold = digits((await rd(x0 - 6 * U, o.y, 145)).split(/ob/i)[0]), price = digits(await rd(x0 - 6 * U, o.y - 26 * U, 120)), date = (await rd(x0 - 60 * U, o.y - 68 * U, 60)).match(/\d\d\/\d\d/)?.[0];
+        if (date && sold != null && price) out.day = { date, price, sold };
+      }
+    }
+    return out;
+  }
+  return { read, readList, findRune, assess, quality, same };
+})();
+if (typeof module !== "undefined") module.exports = Market;

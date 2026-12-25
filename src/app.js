@@ -1,0 +1,281 @@
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+// Moteur OCR et dictionnaire collés devant le worker : rien à télécharger, et ça marche en file://
+const ocrOptions = () => ({
+  lang: 'fra', langPath: 'http://inclus', corePath: 'inclus.js', workerBlobURL: false, cacheMethod: 'none',
+  workerPath: URL.createObjectURL(new Blob([bytes(OCR_FILES.core), `\n;self.TesseractCore=TesseractCore;const FRA="${OCR_FILES.fra}";self.fetch=async()=>new Response(Uint8Array.from(atob(FRA),c=>c.charCodeAt(0)));\n`, bytes(OCR_FILES.worker)], { type: 'text/javascript' })),
+});
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const fmt = n => Math.round(n || 0).toLocaleString('fr-FR');
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem('fm.' + k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem('fm.' + k, JSON.stringify(v)); } catch { say('Impossible d\'enregistrer dans ce navigateur.'); } };
+const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête tôt.'], beau: ['Beau jet', 'Viser le maximum sur les stats à garder.'], over: ['Over', 'Dépasser le max d\'une stat, en sacrifiant les autres.'], exo: ['Exo', 'Ajouter une stat absente (PA, PM, PO…). Très cher.'] };
+let S = null, prices = load('prices', {}), pdates = load('pdates', {}), hist = load('hist', []), stats = load('stats', {}), tries = load('tries', []);
+let pricing = false, studying = false, study = null, studies = {}, plan = null;
+let video = null, anchor = null, live = false, pip = null, advice = null, lastPrint = '', cand = null, busy = false, missing = 0;
+const say = t => { $('status').textContent = t; };
+
+// ---------- Capture ----------
+$('cap').onclick = async () => {
+  try {
+    const st = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: 5 }, audio: false });
+    video?.srcObject?.getTracks().forEach(t => t.stop());
+    video = document.createElement('video'); video.muted = true; video.srcObject = st; await video.play();
+    anchor = null; $('scan').disabled = true; say('Écran partagé. Chargement de la lecture…');
+    st.getVideoTracks()[0].onended = () => { video = null; $('scan').disabled = true; say('Partage arrêté : clique sur « Partager l\'écran du jeu » pour reprendre.'); };
+    await Reader.init(ocrOptions()); $('scan').disabled = false; say('Écran partagé, lecture prête.');
+  } catch (e) { say(e.name === 'NotAllowedError' ? 'Partage refusé ou annulé.' : 'Partage impossible : ' + e.message); }
+};
+function frame() {
+  if (!video || !video.videoWidth) return null;
+  const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0); return c;
+}
+async function look() {
+  const f = frame(); if (!f) return { ok: false, reason: 'écran non partagé' };
+  if (!anchor || anchor.W !== f.width || anchor.H !== f.height) anchor = await Reader.locate(f, f.width, f.height);
+  if (!anchor) return { ok: false, reason: 'fenêtre Forgemager introuvable' };
+  const r = await Reader.read(f, anchor); if (!r.ok) anchor = null; return r;
+}
+$('scan').onclick = async () => {
+  if (S?.started) { if (!confirm(`La FM de « ${S.name || 'Item'} » est en cours. L'enregistrer et passer au nouvel item ?`)) return; record(); }
+  live = false; say('Lecture de l\'item…'); for (let i = 0; busy && i < 100; i++) await new Promise(r => setTimeout(r, 100));
+  busy = true;
+  try {
+    const r = await look();
+    if (!r.ok) return say(`Lecture impossible (${r.reason}). Vérifie que la fenêtre est visible en entier et que rien ne la recouvre.`);
+    const raw = r.lines.map(l => ({ ...l, min: l.min ?? 0, max: l.max ?? 0 })), known = Engine.identify(raw, r.name);
+    S = { name: r.name || known?.name || '', level: known?.level || 0, goal: 'revente', reliquat: r.reliquat ?? 0, lines: Engine.defaults(raw, 'revente', known?.level), spent: 0, journal: [], count: {}, style: 'prudent', resale: lastSale(r.name || known?.name), ...(plan || {}) }; plan = null;
+    S.notes = [...(r.reliquat == null ? ['Reliquat non lu : saisis-le.'] : []), ...r.lines.filter(l => l.max == null).map(l => `${l.key} : max non lu. Laisse 0 si c'est un exo, sinon corrige.`), ...r.unknown.map(u => `Ligne non reconnue : « ${u} »`)];
+    showSetup(); say('Vérifie les valeurs lues avant de commencer.');
+  } finally { busy = false; }
+};
+
+// ---------- Réglages ----------
+function showSetup() {
+  view('setup');
+  $('name').value = S.name || ''; $('rel').value = S.reliquat; $('lvl').value = S.level || ''; for (const k of ['cost', 'budget', 'resale']) $(k).value = S[k] || '';
+  $('serr').textContent = (S.notes || []).join(' '); drawSetup();
+}
+function runeList() {
+  const keys = S.lines.filter(l => l.role === 'garder' || (S.goal === 'over' && S.over?.key === l.key)).map(l => l.key);
+  if (S.goal === 'exo' && S.exo) keys.push(S.exo.key);
+  return [...new Set(keys)].flatMap(k => Engine.runesOf(k));
+}
+function drawSetup() {
+  $('goals').innerHTML = Object.entries(GOALS).map(([k, [t, d]]) => `<button class="goal" data-goal="${k}" aria-pressed="${S.goal === k}"><b>${t}</b><span class="mut">${d}</span></button>`).join('');
+  const heavy = S.lines.some(l => Engine.W(l.key) >= 30 && l.max > 0);
+  let o = '';
+  if (S.goal === 'over') {
+    const c = S.lines.filter(l => l.max > 0 && Engine.cap(l) > l.max);
+    if (!c.some(l => l.key === S.over?.key)) S.over = c[0] && { key: c[0].key, target: Math.min(Engine.cap(c[0]), Math.ceil(c[0].max * 1.5)) };
+    o = S.over ? `<label class="f">Stat à dépasser<select id="ok">${c.map(l => `<option ${l.key === S.over.key ? 'selected' : ''}>${esc(l.key)}</option>`).join('')}</select></label><label class="f">Valeur visée<input id="ot" type="number" value="${S.over.target}"></label>` : '<span class="warn">Aucune stat de cet item ne peut être dépassée.</span>';
+  }
+  if (S.goal === 'exo') {
+    const c = Object.keys(STATS).filter(k => !S.lines.some(l => l.key === k && l.max > 0));
+    if (!c.includes(S.exo?.key)) S.exo = { key: ['PA', 'PM', 'Portée'].find(k => c.includes(k)) || c[0], target: 1 };
+    o = `<label class="f">Stat à ajouter<select id="ek">${c.map(k => `<option ${k === S.exo.key ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label><label class="f">Valeur visée<input id="et" type="number" min="1" value="${S.exo.target}"></label>`;
+  }
+  if (heavy && S.goal !== 'over') o += `<label class="f">Si une grosse rune tombe<select id="sty"><option value="prudent">La repasser tout de suite (prudent)</option><option value="risque" ${S.style === 'risque' ? 'selected' : ''}>Vider le reliquat d'abord (risqué)</option></select></label>`;
+  $('opts').innerHTML = o; drawDiff();
+  $('lines').innerHTML = S.lines.map((l, i) => `<tr><td>${esc(l.key)}</td>${['val', 'min', 'max', 'target'].map(f => `<td><input type="number" aria-label="${esc(l.key)} ${f}" data-i="${i}" data-f="${f}" value="${l[f]}"></td>`).join('')}<td><select aria-label="${esc(l.key)} rôle" data-i="${i}" data-f="role">${[['garder', 'À garder'], ['sacrifier', 'À sacrifier'], ['ignore', 'Ignorer']].map(([v, t]) => `<option value="${v}" ${l.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('');
+}
+function drawDiff() { const d = Engine.difficulty(S.lines, S.level); $('diff').innerHTML = `<span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[d.label]}">Difficulté ${d.label.toLowerCase()}</span> <span class="mut">${esc(d.why.join(', '))}.</span>`; }
+$('setup').addEventListener('click', e => {
+  const g = e.target.closest('[data-goal]'); if (!g) return;
+  const roles = Object.fromEntries(S.lines.map(l => [l.key, l.role]));
+  S.goal = g.dataset.goal; S.lines = Engine.defaults(S.lines, S.goal, S.level).map(l => ({ ...l, role: roles[l.key] })); drawSetup();
+});
+$('setup').addEventListener('change', e => {
+  const t = e.target, d = t.dataset;
+  if (d.f) { const l = S.lines[d.i]; if (d.f === 'role') { l.role = t.value; drawSetup(); } else l[d.f] = +t.value || 0; }
+  else if (t.id === 'ok') { const l = S.lines.find(l => l.key === t.value); S.over = { key: l.key, target: Math.min(Engine.cap(l), Math.ceil(l.max * 1.5)) }; drawSetup(); }
+  else if (t.id === 'ot') S.over.target = +t.value; else if (t.id === 'ek') { S.exo.key = t.value; drawSetup(); } else if (t.id === 'et') S.exo.target = +t.value || 1;
+  else if (t.id === 'sty') S.style = t.value; else if (t.id === 'rel') S.reliquat = +t.value || 0; else if (t.id === 'name') S.name = t.value; else if (t.id === 'lvl') { S.level = +t.value || 0; drawDiff(); }
+  else if (['cost', 'budget', 'resale'].includes(t.id)) S[t.id] = +t.value || 0;
+});
+$('start').onclick = () => { S.notes = []; $('serr').textContent = ''; if (toUpdate().length) openGate(); else { startFm(); say('Prix des runes à jour. Pose la rune conseillée, l\'appli lit le résultat.'); } };
+function startFm() {
+  view('live'); live = S.started = true; S.t0 ||= Date.now(); lastPrint = ''; cand = null;
+  refresh(); say('Suivi en cours : pose la rune conseillée, l\'appli lit le résultat.');
+}
+$('edit').onclick = () => { live = false; showSetup(); };
+
+// ---------- Suivi ----------
+function refresh() {
+  advice = Engine.next({ ...S, prices }); S.other = '';
+  $('other').innerHTML = '<option value="">Je suis le conseil</option>' + S.lines.map(l => l.key).concat(S.goal === 'exo' && S.exo ? [S.exo.key] : []).filter((k, i, a) => a.indexOf(k) === i).map(k => `<optgroup label="${esc(k)}">${Engine.runesOf(k).map(r => `<option value="${esc(r.name)}">${esc(r.name)} (+${r.amt})</option>`).join('')}</optgroup>`).join('');
+  draw();
+}
+// La rune que le joueur pose vraiment : le conseil, ou son propre choix.
+function played() {
+  if (S.other) for (const k of Object.keys(STATS)) { const r = Engine.runesOf(k).find(r => r.name === S.other); if (r) return r; }
+  return advice?.kind === 'rune' ? advice.rune : null;
+}
+const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / 0.98);
+function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name)?.sold || 0 : 0; }
+const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash'];
+const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
+let flowView = 'intro', path = 'fm';
+function view(v) {
+  const flow = FLOW.includes(v); if (flow) flowView = v;
+  studying = v === 'etude'; if (v !== 'gate') pricing = false;
+  for (const k of VIEWS) $(k).hidden = k !== v; document.body.dataset.view = v;
+  document.querySelectorAll('nav [data-tab]').forEach(b => { if (b.dataset.tab === (flow ? 'flow' : v)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  const st = STEPS.slice(path === 'marche' ? 0 : 1), at = st.findIndex(s => s[0] === v);
+  $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${t}</li>`).join('');
+  $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
+  $('pip').hidden = !['live', 'etude', 'gate', 'prix'].includes(v) || !('documentPictureInPicture' in window);
+  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
+  badge(); pipDraw();
+}
+document.addEventListener('click', e => { const t = e.target.closest?.('[data-tab]')?.dataset.tab; if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
+$('goFm').onclick = () => { path = 'fm'; plan = null; view('scanv'); };
+$('back').onclick = () => { live = true; lastPrint = ''; view('live'); refresh(); };
+$('bnew').onclick = () => view('intro');
+// L'overlay montre toujours ce qui se passe : prix, étude ou FM.
+function pipDraw() { if (pip) pip.document.body.innerHTML = pricing ? priceCard() : studying ? studyCard() : S && advice ? cardHtml() : '<div class="adv"><p>En attente.</p></div>'; }
+function cardHtml() {
+  const a = advice, lim = S.budget, pct = lim ? Math.min(100, S.spent / lim * 100) : 0;
+  const foot = `<div class="foot"><div><span>Dépensé</span><b>${fmt(S.spent)}</b></div><div><span>Limite</span><b>${lim ? fmt(lim) : 'aucune'}</b></div><div><span>Reliquat</span><b>${String(S.reliquat).replace('.', ',')}</b></div></div>${lim ? `<div class="meter"><i style="width:${pct}%"></i></div>` : ''}`;
+  const w = a.warn.map(x => `<p class="warn">⚠ ${esc(x)}</p>`).join('');
+  if (a.kind !== 'rune') {
+    const btn = a.kind === 'budget' ? `<div class="row"><button data-act="plus">Continuer : +${fmt(a.step)} kamas</button><button data-act="libre">Continuer sans limite</button><button data-act="fin">Terminer l'item</button></div>` : '';
+    return `<div class="adv ${a.kind}"><div class="big">${esc(a.title)}</div><p>${esc(a.why)}</p>${btn}${w}${foot}</div>`;
+  }
+  const h = stats[a.odds.level], perso = h && h.n >= 20 ? `<span class="mut">Chez toi : ${Math.round(h.ok / h.n * 100)} % sur ${h.n} essais</span>` : '';
+  return `<div class="adv"><div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div><p>${esc(a.why)}</p><p class="mut">${esc(a.risk)}</p>${w}${foot}</div>`;
+}
+const TYPES = { SC: ['Critique', 'ok'], SN: ['Passée', 'mid'], EC: ['Échec', 'bad'], 'EC?': ['Échec', 'bad'], '?': ['Plusieurs', ''] };
+function bar(l) {
+  const top = Math.max(l.max, l.val, l.target, 1), p = v => Math.max(0, v) / top * 100, over = l.val > l.max;
+  const tag = !l.max ? 'exo' : over ? 'over' : l.role === 'sacrifier' ? 'à sacrifier' : '';
+  return `<div class="stat ${l.role}"><div class="sl"><b>${esc(l.key)}</b>${tag ? `<em>${tag}</em>` : ''}<span>${l.val}<small> / ${l.max || '—'}</small></span></div><div class="bar"><i class="${over ? 'ov' : l.val >= l.target ? 'full' : ''}" style="width:${p(l.val)}%"></i>${l.role === 'garder' ? `<u style="left:${p(l.target)}%" title="Visé : ${l.target}"></u>` : ''}</div></div>`;
+}
+function draw() {
+  const h = cardHtml(); $('adv').innerHTML = h; pipDraw();
+  $('iname').textContent = S.name || 'Item'; $('state').innerHTML = S.lines.map(bar).join('');
+  $('fix').value = S.spent; $('market').value = S.resale || '';
+  const m = S.resale ? S.resale * 0.98 - invested() : null;
+  $('profit').innerHTML = `<div><span>Investi</span><b>${fmt(invested())}</b></div><div><span>Vendre au moins</span><b>${fmt(breakEven())}</b></div><div><span>Bénéfice prévu</span><b class="${m == null ? '' : m >= 0 ? 'pos' : 'neg'}">${m == null ? '—' : fmt(m)}</b></div>`;
+  $('journal').innerHTML = S.journal.slice(-60).reverse().map(j => `<div class="jr"><span class="dot ${TYPES[j.type][1]}">${TYPES[j.type][0]}</span><span>${esc(j.txt)}</span></div>`).join('') || '<span class="mut">Les résultats apparaîtront ici.</span>';
+}
+function apply(r) {
+  if (r.name && !S.checked) { S.checked = true; if (!S.name) S.name = r.name; S.level ||= Engine.identify([], r.name)?.level || 0; }
+  const seen = Object.fromEntries(r.lines.map(l => [l.key, l]));
+  if (r.lines.filter(l => { const o = S.lines.find(x => x.key === l.key); return !o || (l.max != null && o.max !== l.max); }).length >= 2) { live = false; say('Nouvel item détecté : termine l\'item en cours, puis clique sur « Scanner l\'item ».'); return; }
+  const after = S.lines.map(l => ({ ...l, val: seen[l.key]?.val ?? 0 }));
+  for (const l of r.lines) if (!S.lines.some(x => x.key === l.key)) after.push({ ...l, min: l.min ?? 0, max: l.max ?? 0, target: l.val, role: 'garder' });
+  const exp = played();
+  const ev = Engine.explain(S.lines, after, S.reliquat, r.reliquat, exp);
+  if (!ev) { missing = 0; return; }
+  const lostRows = S.lines.filter(l => l.val !== 0 && !seen[l.key]);
+  if (lostRows.length && !Engine.confirmsDrop(ev)) {
+    lastPrint = ''; say(`Ligne ${lostRows.map(l => l.key).join(', ')} illisible, j'attends avant de compter. Si elle est vraiment à 0, corrige-la dans « Modifier les réglages ».`); return;
+  }
+  // Changement inexpliqué : on relit avant d'y croire.
+  if (!ev.rune && missing++ < 3) { lastPrint = ''; return; }
+  missing = 0;
+  let n = 1, cost = ev.rune ? prices[ev.rune.name] || 0 : 0, note = ev.rune ? ev.rune.name : '';
+  if (!ev.rune) {
+    const k = exp ? ev.weight / exp.w : 0; n = Math.round(k);
+    if (n >= 1 && Math.abs(k - n) < 0.06) { cost = n * (prices[exp.name] || 0); note = `≈ ${n} × ${exp.name}`; } else note = 'rune inconnue, dépense à corriger';
+  } else if (exp && ev.rune.name === exp.name) {
+    const l = S.lines.find(l => l.key === exp.key) || { key: exp.key, val: 0, max: 0 }, lvl = Engine.odds(S.lines, l, exp, S.level).level;
+    const s = stats[lvl] ||= { ok: 0, n: 0 }; s.n++; if (ev.type !== 'EC') s.ok++; save('stats', stats);
+    tries.push({ d: Date.now(), item: S.name, niveau: S.level, lignes: S.lines.filter(x => x.max > 0).length, rune: exp.name, poids: exp.w, val: l.val, min: l.min, max: l.max, poidsItem: Math.round(Engine.weightOf(S.lines) * 10) / 10, poidsMax: Engine.weightOf(S.lines.map(x => ({ ...x, val: x.max }))), reliquat: S.reliquat, res: ev.type, conseil: !S.other });
+    if (tries.length > 20000) tries.shift(); save('tries', tries);
+  }
+  const ch = [...ev.gains.map(g => `+${g.n} ${g.key}`), ...ev.losses.map(g => `−${g.n} ${g.key}`), ev.dRel ? `reliquat ${ev.dRel > 0 ? '+' : '−'}${Math.abs(ev.dRel)}` : ''].filter(Boolean).join(', ');
+  S.count[ev.type] = (S.count[ev.type] || 0) + (ev.rune ? 1 : Math.max(1, n || 1));
+  S.journal.push({ type: ev.type, txt: `${note} : ${ch}` }); S.spent += cost; S.lines = after; S.reliquat = r.reliquat; refresh();
+}
+async function tick() {
+  if (!live || pricing || studying || busy || !video) return; busy = true;
+  try {
+    const f = frame(); if (!f) return;
+    if (anchor) { const p = Reader.print(f, anchor); if (p === lastPrint) return; lastPrint = p; }
+    const r = await look(); if (!live) return;
+    if (!r.ok) { lastPrint = ''; say(`En pause : ${r.reason}.`); return; }
+    if (r.unknown.length || r.reliquat == null) { lastPrint = ''; say('Lecture incertaine, je réessaie…'); return; }
+    const sig = JSON.stringify([r.lines, r.reliquat]);
+    if (sig !== cand) { cand = sig; lastPrint = ''; return; } // deux lectures identiques exigées
+    say('Suivi en cours.'); apply(r);
+  } catch (e) { say('Erreur de lecture : ' + e.message); lastPrint = ''; } finally { busy = false; }
+}
+setInterval(tick, 500);
+function act(e) {
+  const a = e.target.closest?.('[data-act]')?.dataset.act; if (!a || !S) return;
+  if (a === 'plus') { S.budget += advice.step || 0; refresh(); }
+  if (a === 'libre') { S.budget = 0; refresh(); }
+  if (a === 'fin') $('end').click();
+}
+document.addEventListener('click', act);
+$('other').onchange = e => { S.other = e.target.value; };
+$('market').onchange = e => { S.resale = +e.target.value || 0; const o = S.other; refresh(); S.other = $('other').value = o; };
+$('fix').onchange = e => { S.spent = +e.target.value || 0; refresh(); };
+$('pip').onclick = async () => {
+  // Ouvrir l'overlay depuis la base de prix lance aussi la lecture.
+  if (!$('prix').hidden && !pricing && video) $('pscan').click();
+  if (pip) return pip.focus();
+  pip = await documentPictureInPicture.requestWindow({ width: 380, height: 330 });
+  pip.document.addEventListener('click', act); pip.document.head.append($('css').cloneNode(true)); pip.document.body.className = 'pip'; pip.addEventListener('pagehide', () => { pip = null; }); pipDraw();
+};
+
+// ---------- Étude de marché ----------
+$('hdv').onclick = () => { path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
+$('mquit').onclick = () => view('intro');
+$('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
+$('muse').onclick = () => {
+  const a = Market.assess({ ...study, prices }); plan = { cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0 };
+  view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} ». Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
+};
+function getStudy(name) {
+  let s = Object.values(studies).find(s => Market.same(s.name, name));
+  if (!s) { s = { id: name, name, tpl: null, offers: [], jets: [], sales: null, days: {} }; studies[name] = s; }
+  return s;
+}
+function absorb(r) {
+  absorbPrices(r);
+  const name = r.name || r.salesName || r.tip?.name; if (!name || name.length < 3) return false;
+  if (/^rune /i.test(name)) return false;
+  const s = study = getStudy(name);
+  if (r.offers?.length) {
+    // La liste vient de l'écran. Les jets déjà lus restent, même si on fait défiler les offres.
+    const old = s.offers, used = new Set(), eq = (p, o) => p.jet && p.price === o.price && p.lot === o.lot;
+    const cur = r.offers.map((o, i) => {
+      let j = old[i] && eq(old[i], o) ? i : -1;
+      if (j < 0 && r.offers.filter(x => x.price === o.price && x.lot === o.lot).length === 1) j = old.findIndex((p, k) => !used.has(k) && eq(p, o));
+      if (j >= 0) used.add(j); return { lot: o.lot, price: o.price, unit: o.unit, jet: old[j]?.jet };
+    });
+    s.offers = cur.concat(old.filter((p, k) => p.jet && !used.has(k)));
+  }
+  if (r.tip && Market.same(r.tip.name, s.name) && !r.tip.bad.length) {
+    if (r.tip.range) s.tpl = r.tip.stats.map(({ key, min, max }) => ({ key, min, max }));
+    else if (r.hover >= 0 && s.offers[r.hover]) s.offers[r.hover].jet = r.tip.stats.map(({ key, val }) => ({ key, val }));
+  }
+  if (r.sales && (!r.salesName || Market.same(r.salesName, s.name))) { s.sales = r.sales; if (r.day) s.days[r.day.date] = r.day; }
+  return true;
+}
+const k0 = n => n == null ? '—' : fmt(n);
+function studyCard() {
+  const a = Market.assess({ ...(study || {}), prices });
+  const n = study ? study.offers.filter(o => o.jet).length : 0;
+  return `<div class="adv ${a.level}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
+  <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>Médian vendu</span><b>${k0(study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
+  ${a.target ? `<div class="foot"><div><span>Beau jet dès</span><b>${fmt(a.target)}</b></div><div><span>Runes maximum</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Runes sans échec</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p></div>`;
+}
+function drawStudy() {
+  const a = Market.assess({ ...(study || {}), prices }), h = studyCard();
+  $('verdict').innerHTML = h; pipDraw();
+  $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
+  $('mname').textContent = study?.name || 'Aucun item lu'; $('muse').disabled = !study?.offers.length;
+  $('moffers').innerHTML = (study?.offers || []).map(o => { const q = o.jet && study.tpl ? Market.quality(o.jet, study.tpl) : null; return `<tr><td><b>${fmt(o.unit)}</b></td><td>${o.lot}</td><td>${o.jet ? `${q ? `<b>${Math.round(q.q * 100)} %</b> ` : ''}<span class="mut">${esc(o.jet.map(j => j.val + ' ' + j.key).join(', '))}${q?.special.length ? ' · ' + esc(q.special.join(', ')) : ''}</span>` : '<span class="mut">à survoler</span>'}</td></tr>`; }).join('');
+  const days = Object.values(study?.days || {}).sort((a, b) => a.date.slice(3).localeCompare(b.date.slice(3)) || a.date.localeCompare(b.date)); $('mdaysc').hidden = !days.length;
+  $('mdays').innerHTML = days.map(d => `<tr><td>${esc(d.date)}</td><td>${fmt(d.price)}</td><td>${fmt(d.sold)}</td></tr>`).join('');
+}
+async function studyTick() {
+  if (!studying || pricing || busy || !video) return; busy = true;
+  try { const f = frame(); if (!f) return; const r = await Market.read(f, f.width, f.height); if (studying && absorb(r)) drawStudy(); }
+  catch (e) { say('Erreur de lecture : ' + e.message); } finally { busy = false; }
+}
+setInterval(studyTick, 300);

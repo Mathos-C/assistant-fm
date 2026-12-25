@@ -1,0 +1,118 @@
+// ---------- Base de prix ----------
+const DAY = 864e5; let psrc = load('psrc', {}), pcand = {}, plast = [], listAt = null, pturn = 0, pseen = null;
+const ALL = Object.keys(STATS).flatMap(k => Engine.runesOf(k));
+const fresh = n => prices[n] > 0 && Date.now() - (pdates[n] || 0) < DAY;
+const toUpdate = () => runeList().filter(r => !fresh(r.name));
+function setPrice(name, val, src) {
+  // Le prix moyen n'écrase pas un prix exact ou saisi il y a moins de 24 h.
+  if (src === 'moyen' && fresh(name) && psrc[name] !== 'moyen') return false;
+  if (val > 0) { prices[name] = val; pdates[name] = Date.now(); psrc[name] = src; } else { delete prices[name]; delete pdates[name]; delete psrc[name]; }
+  save('prices', prices); save('pdates', pdates); save('psrc', psrc); return true;
+}
+// Prix lus à l'écran, acceptés après deux lectures identiques (la liste peut être en train de défiler).
+function absorbPrices(r) {
+  const was = pseen; pseen = (r.list?.length || 0) + (r.offers?.length && /^rune /i.test(r.name || '') ? 1 : 0); if (pricing && was !== pseen) setTimeout(drawPrices);
+  const seen = (r.list || []).map(x => [x.rune, x.price, 'moyen']), n = r.name && /^rune /i.test(r.name) && Market.findRune(r.name);
+  if (n && r.offers?.length) seen.push([n, Math.ceil(Math.min(...r.offers.map(o => o.unit))), 'exact']);
+  let ok = 0;
+  for (const [name, p, src] of seen) {
+    const id = name + src; if (pcand[id] === p) { if (setPrice(name, p, src)) { ok++; plast = [name, ...plast.filter(x => x !== name)].slice(0, 5); } } pcand[id] = p;
+  }
+  if (ok) drawPrices(); return ok;
+}
+const age = n => { if (!prices[n]) return ['à renseigner', 1]; const d = (Date.now() - (pdates[n] || 0)) / DAY; return [`${d < 1 ? 'à jour' : pdates[n] ? `il y a ${Math.floor(d)} j` : 'date inconnue'}${psrc[n] === 'moyen' ? ' · moyen' : ''}`, d >= 1]; };
+function rows(list) {
+  const by = {}; for (const r of list) (by[r.key] ||= []).push(r);
+  return Object.entries(by).map(([k, l]) => { const all = Engine.runesOf(k); return `<tr><td>${esc(k)}</td>${[0, 1, 2].map(i => { const r = l.find(x => x.name === all[i]?.name); if (!r) return '<td></td>'; const [t, o] = age(r.name); return `<td><label class="pr"><span>${esc(r.name)} <i>+${r.amt}</i></span><input type="number" min="0" data-p="${esc(r.name)}" value="${prices[r.name] ?? ''}"><span class="src${o ? ' o' : ''}" data-age="${esc(r.name)}">${o ? '⚠ ' : ''}${esc(t)}</span></label></td>`; }).join('')}</tr>`; }).join('');
+}
+// Met à jour sans reconstruire, pour ne pas effacer une saisie en cours.
+function drawPrices() {
+  document.querySelectorAll('[data-p]').forEach(i => { if (i !== document.activeElement) i.value = prices[i.dataset.p] ?? ''; });
+  document.querySelectorAll('[data-age]').forEach(e => { const [t, o] = age(e.dataset.age); e.textContent = (o ? '⚠ ' : '') + t; e.className = 'src' + (o ? ' o' : ''); });
+  const last = plast.length ? 'Derniers prix lus : ' + plast.map(n => `${n} ${fmt(prices[n])}`).join(', ') + '.' : '';
+  if (S) { const m = toUpdate(), t = runeList().length; $('gtitle').textContent = m.length ? `${m.length} prix sur ${t} à mettre à jour` : 'Tous les prix sont à jour'; $('go').textContent = m.length ? 'Continuer sans tout mettre à jour' : 'C\'est parti, on forgemage'; $('glast').textContent = eye() + ' ' + last; }
+  $('pinfo').textContent = `${ALL.filter(r => fresh(r.name)).length} prix à jour sur ${ALL.length}. ${pricing ? eye() + ' ' : ''}${last}`; $('pscan').textContent = pricing ? 'Arrêter la lecture' : 'Lire les prix dans l\'HDV'; badge(); pipDraw();
+}
+function badge() { const n = ALL.filter(r => !fresh(r.name)).length; $('nold').textContent = n ? `(${n} à mettre à jour)` : ''; }
+function drawBank() {
+  const q = Reader.norm($('pq').value), only = $('pold').checked;
+  $('bank').innerHTML = rows(ALL.filter(r => (!q || Reader.norm(r.name).includes(q) || Reader.norm(r.key).includes(q)) && (!only || !fresh(r.name)))) || '<tr><td>Aucune rune à afficher.</td></tr>'; drawPrices();
+}
+function openGate() { live = false; view('gate'); pricing = true; pseen = null; plast = []; $('gprices').innerHTML = rows(runeList()); drawPrices(); say('Mets à jour les prix des runes de cet item.'); }
+const eye = () => !video ? 'Partage d\'abord l\'écran du jeu dans l\'appli.' : pseen == null ? 'Je cherche l\'HDV runes sur ton écran…' : !pseen ? 'Je ne vois pas la liste de l\'HDV runes. Affiche-la en entier, et place cet overlay à côté, pas dessus.' : `${pseen} rune${pseen > 1 ? 's' : ''} vue${pseen > 1 ? 's' : ''} à l'écran. Fais défiler la liste lentement.`;
+function priceCard() {
+  const gate = flowView === 'gate' && !$('gate').hidden, list = gate ? toUpdate() : ALL.filter(r => !fresh(r.name));
+  return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? 'Lus : ' + esc(plast.map(n => `${n} ${fmt(prices[n])}`).join(', ')) : ''}</p></div>`;
+}
+document.addEventListener('change', e => { const n = e.target.dataset?.p; if (n) { setPrice(n, +e.target.value, 'main'); drawPrices(); } });
+$('pq').oninput = $('pold').onchange = () => drawBank();
+$('pscan').onclick = () => { if (!pricing && !video) return say('Partage d\'abord l\'écran du jeu.'); pricing = !pricing; pseen = null; plast = []; say(pricing ? 'Fais défiler l\'HDV runes lentement.' : 'Lecture des prix arrêtée.'); drawPrices(); };
+$('go').onclick = () => { pricing = false; startFm(); };
+$('gback').onclick = () => { pricing = false; showSetup(); };
+async function priceTick() {
+  if (!pricing || busy || !video) return; busy = true;
+  try {
+    const f = frame(); if (!f) return;
+    // Lecture rapide de la liste ; relecture complète de temps en temps pour voir une rune ouverte.
+    if (listAt && listAt.W === f.width && pturn++ % 5) { const list = await Market.readList(f, listAt); if (list.length) { if (pricing) absorbPrices({ list }); return; } }
+    const r = await Market.read(f, f.width, f.height); listAt = r.list?.length ? r.listAt : null; if (pricing) absorbPrices(r);
+  } catch (e) { say('Erreur de lecture : ' + e.message); } finally { busy = false; }
+}
+setInterval(priceTick, 200);
+
+// ---------- Historique et tableau de bord ----------
+const TAX = 0.98, gkey = g => GOALS[g] ? g : Object.keys(GOALS).find(k => String(g).includes(GOALS[k][0])) || 'revente';
+const num = v => Number.isFinite(+v) ? +v : 0;
+const clean = h => ({ id: String(h.id || Math.random().toString(36).slice(2)), name: String(h.name || 'Item'), goal: gkey(h.goal), cost: num(h.cost), spent: num(h.spent), sold: num(h.sold), status: ['vente', 'vendu', 'garde'].includes(h.status) ? h.status : h.sold ? 'vendu' : 'vente', date: num(h.date), soldAt: num(h.soldAt || (h.sold ? h.date : 0)), count: h.count && typeof h.count === 'object' ? h.count : {} });
+hist = hist.map(clean); save('hist', hist);
+const inv = h => h.cost + h.spent, sold = h => h.status === 'vendu' && h.sold > 0, gain = h => h.sold * TAX - inv(h);
+function record() {
+  const h = clean({ name: S.name, goal: S.goal, cost: S.cost, spent: S.spent, date: Date.now(), count: S.count });
+  hist.unshift(h); save('hist', hist); live = false; S = null; advice = null; return h;
+}
+let last = null;
+$('end').onclick = () => {
+  const lines = S.lines, h = last = record(), n = Object.values(h.count).reduce((a, b) => a + b, 0);
+  view('bilan'); $('bname').textContent = h.name; $('bstat').value = 'vente'; $('bsold').value = '';
+  $('bnums').innerHTML = `<div><span>Investi</span><b>${fmt(inv(h))}</b></div><div><span>Vendre au moins</span><b>${fmt(Math.ceil(inv(h) / TAX))}</b></div><div><span>Runes posées</span><b>${n}</b></div>`; say('Item enregistré dans ton historique.');
+};
+$('bstat').onchange = $('bsold').onchange = e => { if (!last) return; if (e.target.id === 'bsold' && +e.target.value) $('bstat').value = 'vendu'; upd(last, { status: $('bstat').value, sold: num($('bsold').value) }); };
+function upd(h, o) { Object.assign(h, o); if (sold(h)) h.soldAt ||= Date.now(); else h.soldAt = 0; save('hist', hist); }
+const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n)), short = n => Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : Math.abs(n) >= 1e4 ? Math.round(n / 1e3) + ' k' : fmt(n);
+function drawDash() {
+  const v = hist.filter(sold), sum = (a, f) => a.reduce((t, x) => t + f(x), 0), tot = sum(v, gain), put = sum(v, inv), wait = hist.filter(h => h.status === 'vente'), win = v.filter(h => gain(h) > 0).length;
+  const k = (t, b, s, c = '') => `<div class="kpi"><span>${t}</span><b class="${c}">${b}</b><small>${s}</small></div>`;
+  $('kpis').innerHTML = k('Bénéfice réalisé', v.length ? signed(tot) : '—', `sur ${v.length} vente${v.length > 1 ? 's' : ''}`, tot > 0 ? 'pos' : tot < 0 ? 'neg' : '') + k('Ventes gagnantes', v.length ? Math.round(win / v.length * 100) + ' %' : '—', v.length ? `${win} sur ${v.length}` : 'aucune vente') + k('Rendement', put ? signed(Math.round(tot / put * 100)) + ' %' : '—', 'bénéfice / investi') + k('Kamas immobilisés', fmt(sum(wait, inv)), `${wait.length} item${wait.length > 1 ? 's' : ''} en vente`) + k('Runes par FM', hist.length ? fmt(sum(hist, h => h.spent) / hist.length) : '—', 'dépense moyenne');
+  // Courbe du bénéfice cumulé
+  const pts = [...v].sort((a, b) => a.soldAt - b.soldAt); let c = 0; const data = pts.map(h => ({ h, y: c += gain(h) }));
+  if (data.length < 2) $('cline').innerHTML = '<p class="mut">La courbe apparaîtra à partir de deux ventes.</p>';
+  else {
+    const w = 460, H = 200, l = 52, r = 10, t = 12, b = 24, ys = [0, ...data.map(d => d.y)], lo = Math.min(...ys), hi = Math.max(...ys), X = i => l + i / data.length * (w - l - r), Y = y => t + (hi - y) / (hi - lo || 1) * (H - t - b), all = [{ y: 0 }, ...data];
+    $('cline').innerHTML = `<svg viewBox="0 0 ${w} ${H}" role="img" aria-label="Bénéfice cumulé, ${signed(tot)} kamas après ${v.length} ventes">${[...new Set([lo, 0, hi])].filter(y => y === 0 || Math.abs(Y(y) - Y(0)) > 14).map(y => `<line x1="${l}" x2="${w - r}" y1="${Y(y)}" y2="${Y(y)}" stroke="${y ? '#3f3d68' : '#b3b0d6'}"/><text x="${l - 8}" y="${Y(y) + 4}" text-anchor="end">${short(y)}</text>`).join('')}<path d="M${all.map((d, i) => `${X(i)},${Y(d.y)}`).join('L')}" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round"/><circle cx="${X(data.length)}" cy="${Y(c)}" r="4" fill="#3987e5" stroke="#2a2947" stroke-width="2"/><line class="cx" y1="${t}" y2="${H - b}" stroke="#b3b0d6" visibility="hidden"/><text x="${l}" y="${H - 4}">1re vente</text><text x="${w - r}" y="${H - 4}" text-anchor="end">dernière</text></svg><div class="tipb" hidden></div>`;
+    const box = $('cline'), svg = box.firstChild, tip = box.lastChild, cx = svg.querySelector('.cx');
+    svg.onpointermove = e => { const q = svg.getBoundingClientRect(), i = Math.max(1, Math.min(data.length, Math.round(((e.clientX - q.left) / q.width * w - l) / (w - l - r) * data.length))), d = data[i - 1]; cx.setAttribute('x1', X(i)); cx.setAttribute('x2', X(i)); cx.setAttribute('visibility', 'visible'); tip.hidden = false; tip.innerHTML = `<b>${signed(d.y)}</b><br>${esc(d.h.name)} : ${signed(gain(d.h))}`; const half = tip.offsetWidth / 2; tip.style.left = Math.max(half, Math.min(q.width - half, X(i) / w * q.width)) + 'px'; tip.style.top = Y(d.y) / H * q.height + 'px'; };
+    svg.onpointerleave = () => { tip.hidden = true; cx.setAttribute('visibility', 'hidden'); };
+  }
+  // Barres par objectif, autour de zéro
+  const gs = Object.keys(GOALS).map(g => ({ g, a: v.filter(h => h.goal === g) })).filter(x => x.a.length).map(x => ({ ...x, y: sum(x.a, gain) })), lo = Math.min(0, ...gs.map(x => x.y)), hi = Math.max(0, ...gs.map(x => x.y)), span = hi - lo || 1, z = -lo / span * 100;
+  $('cgoal').innerHTML = gs.map(x => `<div class="hb" title="${GOALS[x.g][0]} : ${signed(x.y)} kamas, ${x.a.length} vente(s)"><span>${GOALS[x.g][0]} <span class="mut">(${x.a.length})</span></span><div class="ax" style="--z:${z}%"><i class="${x.y >= 0 ? 'p' : 'n'}" style="left:${x.y >= 0 ? z : z - Math.abs(x.y) / span * 100}%;width:${Math.abs(x.y) / span * 100}%"></i></div><b>${signed(x.y)}</b></div>`).join('') || '<p class="mut">Note le prix de vente d\'un item pour voir ce qui rapporte.</p>';
+  const by = {}; for (const h of v) (by[h.name] ||= []).push(h);
+  const items = Object.entries(by).map(([n, a]) => ({ n, a, m: sum(a, gain) / a.length, r: sum(a, inv) ? sum(a, gain) / sum(a, inv) * 100 : null })).sort((a, b) => b.m - a.m);
+  $('bestc').hidden = !items.length; $('best').innerHTML = items.map(x => `<tr><td>${esc(x.n)}</td><td>${x.a.length}${x.a.length < 3 ? ' <span class="mut">(peu de recul)</span>' : ''}</td><td class="${x.m >= 0 ? 'pos' : 'neg'}">${signed(x.m)}</td><td>${x.r == null ? '—' : signed(Math.round(x.r))}</td></tr>`).join('');
+  $('hrows').innerHTML = hist.map((h, i) => `<tr><td class="mut">${h.date ? new Date(h.date).toLocaleDateString('fr-FR') : '—'}</td><td>${esc(h.name)}</td><td>${GOALS[h.goal][0]}</td>${['cost', 'spent'].map(f => `<td><input type="number" min="0" aria-label="${f === 'cost' ? 'Achat' : 'Runes'}" data-h="${i}" data-hf="${f}" value="${h[f] || ''}"></td>`).join('')}<td><select aria-label="Statut" data-h="${i}" data-hf="status">${[['vente', 'En vente'], ['vendu', 'Vendu'], ['garde', 'Gardé']].map(([a, t]) => `<option value="${a}" ${h.status === a ? 'selected' : ''}>${t}</option>`).join('')}</select></td><td><input type="number" min="0" aria-label="Prix de vente" data-h="${i}" data-hf="sold" value="${h.sold || ''}"></td><td class="${sold(h) ? gain(h) >= 0 ? 'pos' : 'neg' : ''}">${sold(h) ? signed(gain(h)) : '—'}</td><td><button class="link" data-del="${i}">Supprimer</button></td></tr>`).join('') || '<tr><td colspan="9" class="mut">Tes items apparaîtront ici à la fin de chaque FM.</td></tr>';
+  $('idate').textContent = `${fmt(ITEMS.length)} items, vérifiés le ${ITEMS_DATE}`;
+  $('ntries').textContent = fmt(tries.length);
+}
+$('hrows').addEventListener('change', e => { const d = e.target.dataset, h = hist[d.h]; if (!h) return; const o = { [d.hf]: d.hf === 'status' ? e.target.value : num(e.target.value) }; if (d.hf === 'sold' && o.sold) o.status = 'vendu'; upd(h, o); drawDash(); });
+$('hrows').addEventListener('click', e => { const i = e.target.dataset.del; if (i != null && confirm(`Supprimer « ${hist[i].name} » de l'historique ?`)) { hist.splice(i, 1); save('hist', hist); drawDash(); } });
+$('export').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 1, prices, pdates, psrc, hist, stats, tries })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+$('import').onclick = () => $('ifile').click();
+$('ifile').onchange = async e => {
+  try {
+    const d = JSON.parse(await e.target.files[0].text()); if (d.app !== 'assistant-fm' || !Array.isArray(d.hist)) throw 0;
+    if (!confirm(`Remplacer tes données actuelles par cette sauvegarde (${d.hist.length} items) ?`)) return;
+    const nums = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, num(v)])); prices = nums(d.prices); pdates = nums(d.pdates); psrc = d.psrc || {}; hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
+    for (const [k, v] of Object.entries({ prices, pdates, psrc, hist, stats, tries })) save(k, v); view('dash'); say('Sauvegarde restaurée.');
+  } catch { say('Ce fichier n\'est pas une sauvegarde de l\'Assistant FM.'); } finally { e.target.value = ''; }
+};
+view('intro');

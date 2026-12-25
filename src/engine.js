@@ -1,0 +1,192 @@
+// Règles de forgemagie et choix de la prochaine rune. Aucune dépendance à l'écran.
+// Règles : tuto de Kekax ; poids : DofusDB. Les « chances » sont des estimations.
+if (typeof module !== 'undefined') { globalThis.STATS = require('./data.js').STATS; globalThis.ITEMS = require('./items.js').ITEMS; }
+const Engine = (() => {
+  const EPS = 0.05, HEAVY = 30;
+  // Seuils (en poids de ligne) où l'on passe aux runes Pa puis Ra ; réglés avec test/duel.js.
+  const tune = { vita: [16, 40], autre: [25, 50] };
+  const r1 = x => Math.round(x * 100) / 100;
+  const W = k => STATS[k].w;
+  const runesOf = k => STATS[k].runes.map(([name, amt]) => ({ key: k, name, amt, w: r1(amt * W(k)) }));
+  const weightOf = lines => lines.reduce((s, l) => s + Math.max(0, l.val) * W(l.key), 0);
+  // Une ligne au-dessus de son max naturel ne peut pas dépasser un poids de 101.
+  const cap = l => STATS[l.key].unique ? 1 : Math.max(l.max || 0, Math.floor(101 / W(l.key) + 1e-9));
+  const isOver = l => l.val > Math.max(0, l.max || 0);
+
+  // Taille de rune adaptée à la valeur actuelle de la ligne.
+  function bestSize(l, target) {
+    const rs = runesOf(l.key), lw = Math.max(0, l.val) * W(l.key);
+    const [a, b] = l.key === 'Vitalité' ? tune.vita : tune.autre;
+    let i = Math.min(rs.length - 1, lw < a ? 0 : lw < b ? 1 : 2);
+    // Ne pas dépasser la cible (sauf d'une miette) ni le plafond.
+    while (i > 0 && (l.val + rs[i].amt > Math.max(target, 0) || l.val + rs[i].amt > cap(l))) i--;
+    return rs[i];
+  }
+
+  // Compare deux lectures et déduit ce que la rune a fait.
+  function explain(before, after, relB, relA, expected) {
+    const B = Object.fromEntries(before.map(l => [l.key, l.val])), A = Object.fromEntries(after.map(l => [l.key, l.val]));
+    const gains = [], losses = [];
+    for (const k of new Set([...Object.keys(A), ...Object.keys(B)])) {
+      const d = (A[k] || 0) - (B[k] || 0);
+      if (d > 0) gains.push({ key: k, n: d }); else if (d < 0) losses.push({ key: k, n: -d });
+    }
+    const dRel = r1(relA - relB);
+    if (!gains.length && !losses.length && Math.abs(dRel) < EPS) return null;
+    const lost = losses.reduce((s, l) => s + l.n * W(l.key), 0);
+    const spent = r1(lost - dRel); // poids réellement payé par la tentative
+    const near = (a, b) => Math.abs(a - b) < EPS;
+    if (gains.length === 1) {
+      const g = gains[0], rune = runesOf(g.key).find(r => r.amt === g.n);
+      if (rune && !losses.length && near(dRel, 0)) return { type: 'SC', rune, gains, losses, dRel };
+      if (rune && near(spent, rune.w)) return { type: 'SN', rune, gains, losses, dRel };
+    }
+    if (!gains.length) {
+      if (expected && near(spent, expected.w)) return { type: 'EC', rune: expected, gains, losses, dRel };
+      // Même poids qu'une autre rune : on ne sait pas laquelle.
+      return { type: 'EC?', rune: null, weight: spent, gains, losses, dRel };
+    }
+    return { type: '?', rune: null, weight: spent, gains, losses, dRel };
+  }
+
+  // Une ligne absente de la lecture est-elle vraiment tombée à 0 ? Seulement si les poids le
+  // confirment (sa perte se retrouve dans le reliquat). Sinon, elle était juste illisible.
+  function confirmsDrop(ev) {
+    if (!ev) return false;
+    if (ev.rune) return true;
+    return ev.type === 'EC?' && ev.dRel > 0 && Object.keys(STATS).some(k => runesOf(k).some(r => Math.abs(r.w - ev.weight) < EPS));
+  }
+
+  // Retrouve l'item (nom, niveau) par son nom, sinon par ses min/max. null si ambigu.
+  const KEYS = Object.keys(STATS), flat = s => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+  function identify(lines, name) {
+    if (name) { const n = flat(name), hit = ITEMS.find(i => flat(i[0]) === n); if (hit) return { name: hit[0], level: hit[1] }; }
+    const sig = L => L.map(([k, a, b]) => `${k}:${a}:${b}`).sort().join('|');
+    const mine = lines.filter(l => l.max > 0 || l.min < 0).map(l => [KEYS.indexOf(l.key), l.min, l.max]); if (mine.length < 2) return null;
+    const m = sig(mine), hits = ITEMS.filter(i => i[2].length === mine.length && sig(i[2]) === m);
+    if (!hits.length || new Set(hits.map(h => h[1])).size > 1) return null;
+    return { name: hits.length === 1 ? hits[0][0] : '', level: hits[0][1] };
+  }
+  // Difficulté de 0 à 1 : niveau, nombre de lignes, part des stats à garder. Une grosse rune aide
+  // un peu (sa chute donne du reliquat). Le sens vient du tuto ; le dosage est une estimation.
+  function difficulty(lines, level) {
+    const L = lines.filter(l => l.max > 0), clamp = x => Math.max(0, Math.min(1, x)), kept = L.filter(l => l.role !== 'sacrifier' && l.role !== 'ignore').length;
+    const heavy = L.some(l => W(l.key) >= HEAVY), lv = level || 100;
+    const d = clamp(0.5 * lv / 200 + 0.3 * clamp((L.length - 2) / 7) + 0.2 * clamp((kept - 2) / 6) - (heavy ? 0.08 : 0));
+    const why = [level ? `niveau ${level}` : 'niveau inconnu', `${L.length} ligne${L.length > 1 ? 's' : ''}, dont ${kept} à garder`, heavy ? 'une grosse rune, dont la chute donne du reliquat' : 'pas de grosse rune pour créer du reliquat'];
+    return { d, label: d < 0.35 ? 'Facile' : d < 0.6 ? 'Moyenne' : 'Difficile', why };
+  }
+
+  // Estimation qualitative, volontairement pas chiffrée (Ankama ne publie pas la formule).
+  function odds(lines, l, rune, level) {
+    if ((l.max || 0) <= 0) return rune.w >= 50 ? { level: 'loterie', txt: 'environ 1 chance sur 100' } : { level: 'faible', txt: 'faible (exo)' };
+    const full = lines.reduce((s, x) => s + Math.max(0, x.max || 0) * W(x.key), 0) || 1;
+    let s = weightOf(lines) / full;
+    if (l.val + rune.amt > l.max) s += 0.35 * Math.min(1.5, (l.val + rune.amt) / l.max - 0.6);
+    if (rune.w >= HEAVY) s += 0.15;
+    s += 0.35 * (difficulty(lines, level).d - 0.35);
+    return s < 0.6 ? { level: 'bonne', txt: 'bonne' } : s < 0.95 ? { level: 'moyenne', txt: 'moyenne' } : { level: 'faible', txt: 'faible' };
+  }
+
+  // Cibles proposées selon l'objectif ; modifiables par le joueur.
+  function defaults(lines, goal, level) {
+    // En revente, on vise moins haut sur un item difficile : les derniers points coûtent trop cher.
+    const d = difficulty(lines, level).d, part = d < 0.35 ? 0.85 : d < 0.6 ? 0.8 : 0.7;
+    return lines.map(l => {
+      const max = l.max || l.val, min = l.min || 0;
+      const heavy = W(l.key) * max >= HEAVY && max <= 2 && W(l.key) >= HEAVY;
+      const target = max <= 0 ? l.val : heavy || goal !== 'revente' ? max : Math.ceil(min + (max - min) * part);
+      return { ...l, target, role: max <= 0 ? 'ignore' : 'garder' };
+    });
+  }
+
+  /* s = { lines:[{key,val,min,max,target,role}], reliquat, goal, exo, over, style, prices, spent, budget, cost, resale }
+     role : 'garder' | 'sacrifier' | 'ignore' */
+  function next(s) {
+    const L = s.lines.filter(l => STATS[l.key]), rel = s.reliquat || 0, warn = [];
+    const price = r => +(s.prices || {})[r.name] || 0;
+    const stop = (title, why, kind = 'stop') => ({ kind, title, why, warn });
+    const invested = (s.cost || 0) + (s.spent || 0);
+    if (s.resale && invested > s.resale * 0.98) warn.push('Tu as déjà investi plus que le prix du marché : à la revente, continuer creuse la perte.');
+
+    const diff = difficulty(L, s.level);
+    if (diff.label === 'Difficile' && s.goal !== 'revente' && !L.some(l => l.role === 'sacrifier')) warn.push('Item difficile et aucune stat à sacrifier : le maximum partout est presque impossible. Sacrifie les stats les moins utiles.');
+
+    const spec = s.goal === 'over' && s.over ? L.find(l => l.key === s.over.key) : null;
+    const goalOf = l => l === spec ? Math.min(s.over.target, cap(l)) : l.target;
+    if (spec && s.over.target > cap(spec)) warn.push(`${spec.key} ne peut pas dépasser ${cap(spec)} (règle des 101 de poids).`);
+    const wanted = L.filter(l => l.role === 'garder' || l === spec);
+    // À moins d'une petite rune de la cible (ex. 47/50 Vitalité), on considère que c'est bon.
+    const gaps = wanted.filter(l => { const g = goalOf(l) - l.val, a = runesOf(l.key)[0].amt; return g > 0 && (a === 1 || g >= a) && l.val + a <= cap(l); });
+    const heavyGap = gaps.find(l => W(l.key) >= HEAVY);
+    const others = gaps.filter(l => l !== heavyGap && l !== spec);
+    const overs = L.filter(isOver);
+
+    const go = (l, rune, why, extra = {}) => {
+      const p = price(rune);
+      if (s.budget && (s.spent || 0) + p > s.budget) return { step: Math.ceil(Math.max(s.budget / 4, (s.spent || 0) + p - s.budget)), ...stop('Limite atteinte', `La prochaine rune (${rune.name}) te ferait dépasser ta limite. L'item te convient comme ça, ou tu continues ?`, 'budget') };
+      const o = odds(L, l, rune, s.level), free = rel + EPS >= rune.w, w2 = [...warn];
+      const exposed = overs.filter(x => x.key !== l.key);
+      let risk;
+      if (free && !exposed.length) risk = 'Aucune stat ne peut tomber : le reliquat couvre la rune.';
+      else if (exposed.length) risk = `Si ça ne passe pas en critique, c'est l'over/exo ${exposed.map(x => x.key).join(', ')} qui prend en premier.`;
+      else risk = `Tu peux perdre environ ${r1(rune.w - Math.min(rel, rune.w))} de poids sur les autres stats.`;
+      if (!p) w2.push(`Prix de la rune ${rune.name} manquant : la dépense sera sous-estimée.`);
+      return { kind: 'rune', rune, line: l.key, why, risk, odds: o, safe: free && !exposed.length, price: p, warn: w2, ...extra };
+    };
+    const ratio = l => (l.val - Math.min(0, l.min || 0)) / Math.max(1, goalOf(l));
+    const pick = list => [...list].sort((a, b) => ratio(a) - ratio(b))[0];
+
+    // 1. Du reliquat à dépenser : c'est du poids gratuit.
+    const fits = list => list.map(l => {
+      const best = bestSize(l, goalOf(l));
+      const rune = best.w <= rel + EPS ? best : runesOf(l.key).filter(r => r.w <= rel + EPS && r.amt <= best.amt).pop();
+      return rune && { l, rune };
+    }).filter(Boolean);
+    const risky = s.style === 'risque' || s.goal === 'over';
+
+    // 2. La grosse rune (PA, PM, PO, invocation) est tombée.
+    if (heavyGap && (!risky || rel < 1)) {
+      return go(heavyGap, runesOf(heavyGap.key)[0], risky
+        ? 'Le reliquat est utilisé : on repasse la grosse rune en dernier, en espérant un critique.'
+        : 'On repasse la grosse rune tout de suite : l\'item est encore léger et le reliquat amortit la casse.');
+    }
+    if (rel >= 1 - EPS) {
+      const f = fits(others.length ? others : gaps.filter(l => l !== heavyGap));
+      if (f.length) {
+        const b = f.sort((a, c) => ratio(a.l) - ratio(c.l))[0];
+        return go(b.l, b.rune, `Tu as ${rel} de reliquat : on s'en sert pour remonter ${b.l.key} (${b.l.val} → ${goalOf(b.l)}).`);
+      }
+    }
+    // 3. Remonter d'abord les stats à garder, puis pousser l'over.
+    if (others.length) {
+      const l = pick(others), rune = bestSize(l, goalOf(l));
+      return go(l, rune, `${l.key} est la stat à garder la plus en retard (${l.val} sur ${goalOf(l)} visés).`);
+    }
+    if (gaps.includes(spec)) {
+      const rune = bestSize(spec, goalOf(spec));
+      return go(spec, rune, `Tes stats à garder sont en place : on pousse l'over ${spec.key} (${spec.val} → ${goalOf(spec)}).`);
+    }
+    if (heavyGap) return go(heavyGap, runesOf(heavyGap.key)[0], 'Tout le reste est prêt : on repasse la grosse rune.');
+
+    // 4. Exo, une fois l'item prêt.
+    if (s.goal === 'exo' && s.exo) {
+      const cur = L.find(l => l.key === s.exo.key), l = cur || { key: s.exo.key, val: 0, min: 0, max: 0 };
+      if (l.val < Math.min(s.exo.target, STATS[l.key].unique ? 1 : Infinity)) {
+        const rune = runesOf(l.key)[0];
+        if (l.val + rune.amt > cap(l)) return stop('Exo impossible', `${l.key} dépasserait 101 de poids.`);
+        if (rune.w >= 50) warn.push(price(rune) ? `En moyenne une centaine d'essais : environ ${Math.round(price(rune) * 100).toLocaleString('fr-FR')} kamas de runes, sans compter la remontée de l'item.` : 'En moyenne une centaine d\'essais, et l\'item à remonter après chaque échec.');
+        return go(l, rune, `L'item est prêt : tentative d'exo ${l.key}.`);
+      }
+    }
+    // 5. Objectif atteint : reliquat restant en bonus, sans risque.
+    if (rel >= 1 - EPS && s.goal !== 'revente') {
+      const pool = (overs.length ? overs.filter(() => overs.length === 1) : wanted).filter(l => l.role !== 'ignore' && W(l.key) < HEAVY);
+      const c = pool.map(l => ({ l, r: runesOf(l.key).filter(r => r.w <= rel + EPS && l.val + r.amt <= cap(l)).pop() })).filter(x => x.r).sort((a, b) => price(a.r) - price(b.r))[0];
+      if (c) return go(c.l, c.r, 'Objectif atteint ! Il reste du reliquat : cette rune est un bonus que tu peux tenter sans rien casser.', { bonus: true });
+    }
+    return stop('Objectif atteint : arrête-toi là 🎉', 'Chaque rune de plus risque de casser ce que tu viens de réussir.', 'done');
+  }
+  return { identify, difficulty, tune, next, explain, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;
