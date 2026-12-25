@@ -7,9 +7,8 @@ permissions: { contents: write, pages: write, id-token: write }
 concurrency: { group: site }
 defaults: { run: { shell: bash } } # une étape en échec arrête tout
 jobs:
-  site:
+  construire:
     runs-on: ubuntu-latest
-    environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,5 +35,16 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
-      - id: d
+  publier:
+    needs: construire
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.a.outputs.page_url || steps.b.outputs.page_url }}' }
+    steps:
+      - id: a
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.a.outcome == 'failure' # GitHub met parfois du temps à voir le fichier
+        run: sleep 45
+      - id: b
+        if: steps.a.outcome == 'failure'
         uses: actions/deploy-pages@v4
