@@ -14,9 +14,7 @@ function drawHome() {
   const now = new Date(), v = hist.filter(h => h.srv === server && sold(h) && new Date(h.soldAt).getMonth() === now.getMonth() && new Date(h.soldAt).getFullYear() === now.getFullYear()).sort((a, b) => a.soldAt - b.soldAt); let t = 0; const ys = [0, ...v.map(h => t += gain(h))];
   const lo = Math.min(...ys), hi = Math.max(...ys), P = ys.map((y, i) => `${4 + i / (ys.length - 1 || 1) * 332},${104 - (y - lo) / (hi - lo || 1) * 92}`);
   $('hpurse').innerHTML = v.length ? `<div class="hsum ${t < 0 ? 'neg' : ''}">${wide(signed(t))}</div><p>kamas ce mois-ci, sur ${v.length} vente${v.length > 1 ? 's' : ''}</p>${v.length > 1 ? `<svg viewBox="0 0 340 110" role="img" aria-label="Gains cumulés du mois : ${signed(t)} kamas"><path d="M${P.join('L')}" fill="none" stroke="#ffc94a" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/></svg>` : ''}` : '<div class="hsum">0</div><p>vente notée ce mois-ci. Pense à noter tes prix de vente, même les pertes.</p>';
-  const old = ALL.filter(r => !fresh(r.name)).length, need = toSurvey().length, sell = hist.filter(h => h.srv === server && h.status === 'vente').length, beta = PATCH.live !== PATCH.beta ? PATCH.items.length : 0;
-  const T = [[old, `prix de rune${old > 1 ? 's' : ''} à mettre à jour`, 'prix'], [need, `item${need > 1 ? 's' : ''} du carnet à relever`, 'notebook'], [sell, `item${sell > 1 ? 's' : ''} en vente : vendu${sell > 1 ? 's' : ''} ?`, 'dash'], [beta, `items changent dans la bêta`, 'majs']].filter(x => x[0]);
-  $('htodo').innerHTML = T.map(([k, x, v]) => `<button class="hd" data-tab="${v}"><b>${fmt(k)}</b><span>${x}</span></button>`).join('') || '<p>Tout est à jour. Bonne forge !</p>';
+  $('htodo').innerHTML = checksHtml();
 }
 $('intro').addEventListener('click', e => { const n = e.target.closest('[data-lead]')?.dataset.lead; if (n) openNb(n); });
 // Animations : visibles par défaut, à couper d'un clic.

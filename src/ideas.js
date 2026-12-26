@@ -26,7 +26,7 @@ function pool(i) {
   return pools[i] = [...names].map(n => potential(n)).filter(x => x && x.sale && x.level <= t.max).map(x => {
     const share = (worn[x.name] || 0) / t.n, guide = (GUIDE[x.name] || []).filter(([a, b]) => a <= t.max && b >= t.min), patch = patchNames.has(x.name), mine = citedMap[x.name] || [];
     // La demande d'abord (portés, guides), puis ce que la FM peut apporter.
-    const want = share + (guide.length ? 0.06 : 0) + 0.06 * Math.min(3, mine.length) + (patch ? 0.03 : 0) + 0.01, gain = (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4);
+    const want = share + (guide.length ? 0.06 : 0) + 0.15 * Math.min(3, sourceWeight(x.name)) + (patch ? 0.03 : 0) + 0.01, gain = (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4);
     return { ...x, share, guide, patch, mine, score: want * gain };
   }).sort((a, b) => b.score - a.score || b.span - a.span);
 }
@@ -63,7 +63,7 @@ function drawIdeas() {
   $('ftype').innerHTML = '<option value="">Tous</option>' + types.map(x => `<option ${x === F.type ? 'selected' : ''}>${esc(x)}</option>`).join('');
   $('meta').innerHTML = sel.map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span>${x.guide.length ? `<br><span class="src2">Aussi cité par Guidactik (${esc([...new Set(x.guide.map(g => g[2]))].join(', '))})</span>` : ''}${x.mine.length ? `<br><span class="src2">Aussi cité par ${esc([...new Set(x.mine)].join(', '))}</span>` : ''}${x.patch ? '<br><span class="src2 o">Change dans la bêta</span>' : ''}</td><td>${x.share ? `<div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.max(1, Math.round(x.share * 100))} %` : '<span class="mut">—</span>'}</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${stPill(statut(x.name))}</td><td>${followBtn(x.name)}</td></tr>`).join('') || '<tr><td>Aucun item pour ces filtres.</td></tr>';
   $('more').hidden = list.length <= F.n; $('more').textContent = `Afficher plus (${list.length - sel.length} restants)`; $('folall').textContent = `Suivre les ${Math.min(10, sel.length)} premiers`; $('folall').disabled = !sel.length;
-  drawSources();
+  drawSources(); drawMine2();
 }
 function drawCarnet() {
   if (nbOn && nbTarget && !carnet[nbTarget]) { nbTarget = nextUp()?.name || ''; if (nbTarget) study = getStudy(nbTarget); else nbOn = studying = false; }
@@ -72,7 +72,7 @@ function drawCarnet() {
   const all = ranked(), need = toSurvey();
   $('survey').hidden = nbOn; $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items depuis « Idées d\'items », ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
-  setHtml($('crows'), all.map(c => `<tr class="${nbOn && c.name === nbTarget ? 'on' : ''}"><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.buy || c.floor ? fmt(c.buy || c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td class="${c.gain > 0 ? 'pos' : c.gain < 0 ? 'neg' : ''}">${c.gain == null ? '—' : signed(c.gain)}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? part(c) ? 'à finir' : ago(c.t) : 'jamais'}</td><td class="act"><button data-nb="${esc(c.name)}">${seen(c) && !part(c) ? 'Actualiser' : 'Relever'}</button><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join(''));
+  setHtml($('crows'), all.map(c => `<tr class="${nbOn && c.name === nbTarget ? 'on' : ''}"><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}${citedMap[c.name] ? `<br><span class="src2">${esc([...new Set(citedMap[c.name])].join(', '))}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.buy || c.floor ? fmt(c.buy || c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td class="${c.gain > 0 ? 'pos' : c.gain < 0 ? 'neg' : ''}">${c.gain == null ? '—' : signed(c.gain)}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? part(c) ? 'à finir' : ago(c.t) : 'jamais'}</td><td class="act"><button data-nb="${esc(c.name)}">${seen(c) && !part(c) ? 'Actualiser' : 'Relever'}</button><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join(''));
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
