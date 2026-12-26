@@ -14,7 +14,8 @@ const { chromium } = require('playwright'), fs = require('fs'), path = require('
   const step = async (n, f) => { await f(); console.log('ok', n); };
   await step('partage', async () => { await p.click('#cap'); await p.click('#goFm'); await p.waitForSelector('#scan:enabled', { timeout: 15000 }); });
   await step('scan', async () => { await p.waitForTimeout(400); await p.click('#scan'); await p.waitForSelector('#setup:visible', { timeout: 15000 }); });
-  await p.click('[data-goal=over]'); await p.click('[data-goal=exo]'); await p.click('[data-goal=beau]');
+  const df = () => p.innerText('#diff'); await p.click('[data-goal=over]'); const o1 = await df(); await p.fill('#ot', '200'); await p.keyboard.press('Tab'); const o2 = await df(); await p.click('[data-goal=exo]'); const x1 = await df(); await p.selectOption('#ek', 'Arme de chasse'); const x2 = await df(); await p.click('[data-goal=beau]'); const b1 = await df();
+  await step('difficulté suit l\'objectif', async () => { if (new Set([o1, o2, x1, x2, b1]).size !== 5 || !/Loterie/.test(x1)) throw Error([o1, o2, x1, x2, b1].join(' / ')); });
   await p.fill('#cost', '5000');
   await p.click('#start'); if (!/12 prix sur 12/.test(await p.innerText('#gtitle'))) throw Error('contrôle des prix absent : ' + await p.innerText('#gtitle'));
   await p.fill('[data-p="Vi"]', '10'); await p.fill('[data-p="Pui"]', '200'); await p.keyboard.press('Tab'); if (!/10 prix/.test(await p.innerText('#gtitle'))) throw Error('prix saisis non comptés'); await p.click('#go'); console.log(await p.innerText('#adv'));

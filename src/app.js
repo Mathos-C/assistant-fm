@@ -87,7 +87,7 @@ function drawSetup() {
   $('opts').innerHTML = o; drawDiff();
   $('lines').innerHTML = S.lines.map((l, i) => `<tr><td>${esc(l.key)}</td>${['val', 'min', 'max', 'target'].map(f => `<td><input type="number" aria-label="${esc(l.key)} ${f}" data-i="${i}" data-f="${f}" value="${l[f]}"></td>`).join('')}<td><select aria-label="${esc(l.key)} rôle" data-i="${i}" data-f="role">${[['garder', 'À garder'], ['sacrifier', 'À sacrifier'], ['ignore', 'Ignorer']].map(([v, t]) => `<option value="${v}" ${l.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('');
 }
-function drawDiff() { const d = Engine.difficulty(S.lines, S.level); $('diff').innerHTML = `<span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[d.label]}">Difficulté ${d.label.toLowerCase()}</span> <span class="mut">${esc(d.why.join(', '))}.</span>`; }
+function drawDiff() { const d = Engine.goalDifficulty(S); $('diff').innerHTML = `<span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible', Loterie: 'loterie' }[d.label]}">${d.label === 'Loterie' ? 'Loterie' : `Difficulté ${d.label.toLowerCase()}`}</span> <span class="mut">${esc(d.why.join(', '))}.</span>`; }
 $('setup').addEventListener('click', e => {
   const g = e.target.closest('[data-goal]'); if (!g) return;
   const roles = Object.fromEntries(S.lines.map(l => [l.key, l.role]));
@@ -95,9 +95,9 @@ $('setup').addEventListener('click', e => {
 });
 $('setup').addEventListener('change', e => {
   const t = e.target, d = t.dataset;
-  if (d.f) { const l = S.lines[d.i]; if (d.f === 'role') { l.role = t.value; drawSetup(); } else l[d.f] = +t.value || 0; }
+  if (d.f) { const l = S.lines[d.i]; if (d.f === 'role') { l.role = t.value; drawSetup(); } else { l[d.f] = +t.value || 0; drawDiff(); } }
   else if (t.id === 'ok') { const l = S.lines.find(l => l.key === t.value); S.over = { key: l.key, target: Math.min(Engine.cap(l), Math.ceil(l.max * 1.5)) }; drawSetup(); }
-  else if (t.id === 'ot') S.over.target = +t.value; else if (t.id === 'ek') { S.exo.key = t.value; drawSetup(); } else if (t.id === 'et') S.exo.target = +t.value || 1;
+  else if (t.id === 'ot') { S.over.target = +t.value; drawDiff(); } else if (t.id === 'ek') { S.exo.key = t.value; drawSetup(); } else if (t.id === 'et') { S.exo.target = +t.value || 1; drawDiff(); }
   else if (t.id === 'sty') S.style = t.value; else if (t.id === 'rel') S.reliquat = +t.value || 0; else if (t.id === 'name') S.name = t.value; else if (t.id === 'lvl') { S.level = +t.value || 0; drawDiff(); }
   else if (['cost', 'budget', 'resale'].includes(t.id)) S[t.id] = +t.value || 0;
 });

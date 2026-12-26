@@ -57,6 +57,22 @@ const Engine = (() => {
     return ev.type === 'EC?' && ev.dRel > 0 && Object.keys(STATS).some(k => runesOf(k).some(r => Math.abs(r.w - ev.weight) < EPS));
   }
 
+  // La même chose, pour un objectif précis : un exo ou un over s'ajoute à la difficulté de l'item.
+  function goalDifficulty(s) {
+    const b = difficulty(s.lines, s.level), why = [...b.why], fin = (d, label) => { const x = Math.max(0, Math.min(1, d)); return { d: x, label: label || (x < 0.35 ? 'Facile' : x < 0.6 ? 'Moyenne' : 'Difficile'), why }; };
+    if (s.goal === 'revente') { why.unshift('jet correct visé, pas le maximum'); return fin(b.d - 0.08); }
+    if (s.goal === 'exo' && s.exo) {
+      const n = STATS[s.exo.key].unique ? 1 : Math.max(1, s.exo.target || 1), w = r1(n * W(s.exo.key));
+      if (W(s.exo.key) >= HEAVY) { why.unshift(`exo ${s.exo.key} : environ 1 chance sur 100 par essai, et l'item à remonter après chaque échec`); return fin(1, 'Loterie'); }
+      why.unshift(`exo de ${String(w).replace('.', ',')} de poids`); return fin(b.d + 0.02 * w);
+    }
+    if (s.goal === 'over' && s.over) {
+      const l = s.lines.find(x => x.key === s.over.key), w = l ? r1(Math.max(0, Math.min(s.over.target, cap(l)) - l.max) * W(l.key)) : 0;
+      why.unshift(`over de ${String(w).replace('.', ',')} de poids au-dessus du max`); return fin(b.d + 0.015 * w);
+    }
+    return fin(b.d);
+  }
+
   // Retrouve l'item (nom, niveau) par son nom, sinon par ses min/max. null si ambigu.
   const KEYS = Object.keys(STATS), flat = s => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
   function identify(lines, name) {
@@ -187,6 +203,6 @@ const Engine = (() => {
     }
     return stop('Objectif atteint : arrête-toi là 🎉', 'Chaque rune de plus risque de casser ce que tu viens de réussir.', 'done');
   }
-  return { identify, difficulty, tune, next, explain, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
+  return { identify, difficulty, goalDifficulty, tune, next, explain, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

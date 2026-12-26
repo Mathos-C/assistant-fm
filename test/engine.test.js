@@ -70,3 +70,9 @@ t('plus haut niveau et plus de lignes = plus difficile, et sacrifier aide', () =
   const l = { ...mk(5)[1], val: 8 }, r = E.runesOf('Force')[0], order = ['bonne', 'moyenne', 'faible'], li = mk(5).map(x => ({ ...x, val: 7 })); A.ok(order.indexOf(E.odds(li, l, r, 200).level) >= order.indexOf(E.odds(li, l, r, 10).level));
   A.match(E.next({ lines: mk(8).map(x => ({ ...x, target: 10 })), level: 200, reliquat: 0, goal: 'beau', prices: {} }).warn.join(), /sacrifie/i);
 });
+t('la difficulté suit l\'objectif', () => {
+  const lines = E.defaults(L(46, 20, 9, 10, 9), 'beau'), g = o => E.goalDifficulty({ lines, level: 60, ...o }), ex = (key, target = 1) => g({ goal: 'exo', exo: { key, target } }), ov = target => g({ goal: 'over', over: { key: 'Vitalité', target } });
+  console.log('Taille-haie 60 :', Object.entries({ revente: g({ goal: 'revente' }), beau: g({ goal: 'beau' }), chasse: ex('Arme de chasse'), 'rés 1 %': ex('% Résistance Feu'), 'rés 3 %': ex('% Résistance Feu', 3), PA: ex('PA'), 'over 75': ov(75), 'over 150': ov(150) }).map(([k, v]) => `${k} ${v.label} ${v.d.toFixed(2)}`).join(' | '));
+  A.equal(ex('PA').label, 'Loterie'); A.equal(ex('Portée').label, 'Loterie'); A.ok(ex('% Résistance Feu', 3).d > ex('% Résistance Feu').d); A.ok(ex('Arme de chasse').d > g({ goal: 'beau' }).d); A.ok(ov(150).d > ov(75).d); A.ok(g({ goal: 'revente' }).d < g({ goal: 'beau' }).d);
+  A.ok(E.goalDifficulty({ lines: lines.map((l, i) => i > 1 ? { ...l, role: 'sacrifier' } : l), level: 60, goal: 'over', over: { key: 'Vitalité', target: 150 } }).d < ov(150).d);
+});
