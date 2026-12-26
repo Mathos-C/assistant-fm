@@ -75,7 +75,7 @@ const Market = (() => {
       const room = Math.floor(low.unit * Engine.TAX - from), heavy = Math.max(...k.filter(x => x.t === 'exo').map(x => W(x.key)), 0);
       let runes = 0, miss = false; for (const x of k) { const R = STATS[x.key].runes.filter(([n]) => prices[n]).map(([n, a]) => prices[n] / a); if (R.length) runes += Math.min(...R) * (x.val - x.max); else miss = true; }
       const ease = heavy >= 30 ? ['loterie', 0.01] : k.length > 1 ? ['difficile', 0.1] : heavy ? heavy <= 6 ? ['jouable', 0.5] : ['difficile', 0.15] : ['selon l\'over', 0.25];
-      return { ref: c?.o.ref, buy: from, prep, name, n: l.length, from: low.unit, kinds: k, room, budget: Math.max(0, Math.floor(room * 0.7)), runes: miss ? null : Math.round(runes), ease: ease[0], times: median ? low.unit / median : 0, score: (room - prep) * ease[1] / Math.max(1, median ? low.unit / median / 3 : 1) };
+      return { jet: low.jet, ref: c?.o.ref, buy: from, prep, name, n: l.length, from: low.unit, kinds: k, room, budget: Math.max(0, Math.floor(room * 0.7)), runes: miss ? null : Math.round(runes), ease: ease[0], times: median ? low.unit / median : 0, score: (room - prep) * ease[1] / Math.max(1, median ? low.unit / median / 3 : 1) };
     }).sort((a, b) => b.score - a.score);
   }
   function assess(p) {

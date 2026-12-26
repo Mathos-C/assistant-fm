@@ -74,7 +74,7 @@ $('scan').onclick = async () => {
 function showSetup() {
   view('setup');
   $('name').value = S.name || ''; $('rel').value = S.reliquat; $('lvl').value = S.level || ''; for (const k of ['cost', 'budget', 'resale']) $(k).value = S[k] || '';
-  $('serr').textContent = (S.notes || []).join(' '); drawSetup();
+  $('serr').textContent = (S.notes || []).join(' '); drawSetup(); makePlans();
 }
 function runeList() {
   const keys = [...S.lines.filter(l => l.role === 'garder').map(l => l.key), ...Engine.specsOf(S).map(x => x.key)];
@@ -112,7 +112,7 @@ $('setup').addEventListener('click', e => {
   const d = e.target.dataset; if (d.sa) { S.specs.push(newSpec(d.sa)); return drawSetup(); } if (d.sx) { S.specs.splice(+d.sx, 1); return drawSetup(); }
   const g = e.target.closest('[data-goal]'); if (!g) return;
   const roles = Object.fromEntries(S.lines.map(l => [l.key, l.role]));
-  S.goal = g.dataset.goal; S.lines = Engine.defaults(S.lines, S.goal, S.level).map(l => ({ ...l, role: roles[l.key] })); drawSetup();
+  delete S.plan; delete S.hold; delete S.asked; S.goal = g.dataset.goal; S.lines = Engine.defaults(S.lines, S.goal, S.level).map(l => ({ ...l, role: roles[l.key] })); drawSetup();
 });
 $('setup').addEventListener('change', e => {
   const t = e.target, d = t.dataset;
@@ -120,6 +120,7 @@ $('setup').addEventListener('change', e => {
   else if (d.sk) { const l = S.lines.find(l => l.key === t.value && l.max > 0); S.specs[d.sk] = { key: t.value, target: l ? overGoal(l) : 1 }; drawSetup(); } else if (d.st) { S.specs[d.st].target = Math.max(1, Math.round(+t.value) || 1); drawSetup(); }
   else if (t.id === 'sty') S.style = t.value; else if (t.id === 'rel') S.reliquat = +t.value || 0; else if (t.id === 'name') S.name = t.value; else if (t.id === 'lvl') { S.level = +t.value || 0; drawDiff(); }
   else if (['cost', 'budget', 'resale'].includes(t.id)) S[t.id] = +t.value || 0;
+  if (S.plan && (d.f === 'role' || d.f === 'target' || d.sk || d.st)) delete S.plan; if (['cost', 'rel', 'name', 'lvl'].includes(t.id) || ['val', 'min', 'max'].includes(d.f)) makePlans(); else if (plans.length) drawPlans();
   keepFm();
 });
 $('start').onclick = () => { S.notes = []; $('serr').textContent = ''; if (toUpdate().length) openGate(); else { startFm(); say('Prix des runes à jour. Pose la rune conseillée, l\'appli lit le résultat.'); } };
@@ -135,7 +136,7 @@ function keepFm() { if (S?.started) save('encours', { server, path, S }); }
 function refresh() {
   advice = Engine.next({ ...S, prices }); S.other = '';
   $('other').innerHTML = '<option value="">Je suis le conseil</option>' + S.lines.map(l => l.key).concat(Engine.specsOf(S).map(x => x.key)).filter((k, i, a) => a.indexOf(k) === i).map(k => `<optgroup label="${esc(k)}">${Engine.runesOf(k).map(r => `<option value="${esc(r.name)}">${esc(r.name)} (+${r.amt})</option>`).join('')}</optgroup>`).join('');
-  draw(); keepFm();
+  advise(); draw(); keepFm();
 }
 // La rune que le joueur pose vraiment : le conseil, ou son propre choix.
 function played() {
@@ -192,10 +193,10 @@ function cardHtml() {
   const w = (pause ? `<p class="pause"><b>En pause.</b> ${esc(pause)}</p>` : '') + a.warn.map(x => `<p class="warn">⚠ ${esc(x)}</p>`).join('');
   if (a.kind !== 'rune') {
     const btn = a.kind === 'budget' ? `<div class="row"><button data-act="plus">Continuer : +${fmt(a.step)} kamas</button><button data-act="libre">Continuer sans limite</button><button data-act="fin">Terminer l'item</button></div>` : '';
-    return `<div class="adv ${a.kind}"><div class="big">${esc(a.title)}</div><p>${esc(a.why)}</p>${btn}${w}${foot}</div>`;
+    return `<div class="adv ${a.kind}"><div class="big">${esc(a.title)}</div>${moneyHtml()}<p>${esc(a.why)}</p>${btn}${switchHtml()}${w}${foot}</div>`;
   }
   const h = stats[a.odds.level], perso = h && h.n >= 20 ? `<span class="mut">Chez toi : ${Math.round(h.ok / h.n * 100)} % sur ${h.n} essais</span>` : '';
-  return `<div class="adv rune">${stone()}<div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div><p>${esc(a.why)}</p><p class="mut">${esc(a.risk)}</p>${w}${foot}</div>`;
+  return `<div class="adv rune ${ask && !pause ? 'asking' : ''}">${stone()}${askHtml()}<div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div>${moneyHtml()}<p class="why">${esc(a.why)}</p>${ask ? '' : `<p class="mut risk">${esc(a.risk)}</p>`}${switchHtml()}${w}${foot}</div>`;
 }
 const TYPES = { SC: ['Critique', 'ok'], SN: ['Passée', 'mid'], EC: ['Échec', 'bad'], 'EC?': ['Échec', 'bad'], '?': ['Plusieurs', ''] };
 function bar(l) {
@@ -262,6 +263,8 @@ function act(e) {
   if (a === 'plus') { S.budget += advice.step || 0; refresh(); }
   if (a === 'libre') { S.budget = 0; refresh(); }
   if (a === 'fin') $('end').click();
+  if (a === 'suite') { S.hold = Plan.holdOf(S); refresh(); say(`On garde les stats du moment et on passe à ${specName()}.`); }
+  if (a === 'stats') { delete S.hold; S.asked = true; refresh(); say('On finit d\'abord les stats.'); }
 }
 document.addEventListener('click', act);
 $('other').onchange = e => { S.other = e.target.value; };
@@ -271,7 +274,7 @@ $('pip').onclick = async () => {
   // Ouvrir l'overlay depuis la base de prix lance aussi la lecture.
   if (!pricing && video) { if (!$('prix').hidden) $('pscan').click(); if (!$('banque').hidden) $('bscanp').click(); }
   if (pip) return pip.focus();
-  pip = await documentPictureInPicture.requestWindow({ width: 380, height: 330 });
+  pip = await documentPictureInPicture.requestWindow({ width: 380, height: 380 });
   pip.document.addEventListener('click', act); pip.document.head.append($('css').cloneNode(true)); pip.document.body.className = 'pip' + (document.body.classList.contains('calm') ? ' calm' : ''); pip.addEventListener('pagehide', () => { pip = null; }); pipDraw();
 };
 

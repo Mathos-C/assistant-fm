@@ -144,7 +144,8 @@ const Engine = (() => {
     if (diff.label === 'Difficile' && s.goal !== 'revente' && !L.some(l => l.role === 'sacrifier')) warn.push('Item difficile et aucune stat à sacrifier : le maximum partout est presque impossible. Sacrifie les stats les moins utiles.');
 
     const T = specsOf({ ...s, lines: L }), ov = new Map(T.filter(x => x.t === 'over').map(x => [x.line, x])), exos = T.filter(x => x.t === 'exo');
-    const goalOf = l => ov.has(l) ? ov.get(l).goal : l.target;
+    // hold : le joueur a choisi de passer à l'over ou à l'exo, on tient seulement ses stats du moment.
+    const goalOf = l => ov.has(l) ? ov.get(l).goal : Math.min(l.target, s.hold?.[l.key] ?? Infinity);
     for (const x of T) if (x.asked > x.top) warn.push(`${x.key} ne peut pas dépasser ${x.top} (règle des 101 de poids).`);
     const wanted = L.filter(l => l.role === 'garder' || ov.has(l));
     // À moins d'une petite rune de la cible (ex. 47/50 Vitalité), on considère que c'est bon.
