@@ -54,4 +54,3 @@ function craftCard() {
   const need = needRes(), c = craftSel ? craftCost(craftSel) : null;
   return `<div class="adv ${need.length ? '' : 'done'}"><div class="eyebrow">Prix des ressources · ${esc(server)}</div><div class="big">${need.length ? esc(need[0]) : 'Tout est à jour'}</div><p>${need.length ? 'Cherche cette ressource dans l\'HDV.' : 'Tu peux revenir à l\'appli.'}</p>${need.length > 1 ? `<p class="mut">Ensuite : ${esc(need.slice(1, 5).join(', '))}${need.length > 5 ? ` et ${need.length - 5} autres` : ''}</p>` : ''}${c ? `<p>${esc(craftSel)} : ${c.missing.length ? `${c.missing.length} prix manquants` : `<b>${fmt(c.total)}</b> à fabriquer`}</p>` : ''}<p class="mut">${pseen === 0 ? 'Je ne vois pas de liste de prix. Garde l\'overlay à côté de l\'HDV.' : plast.length ? 'Lus : ' + esc(plast.slice(0, 3).join(', ')) : ''}</p></div>`;
 }
-view('intro');

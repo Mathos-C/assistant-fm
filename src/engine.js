@@ -62,8 +62,8 @@ const Engine = (() => {
   function identify(lines, name) {
     if (name) { const n = flat(name), hit = ITEMS.find(i => flat(i[0]) === n); if (hit) return { name: hit[0], level: hit[1] }; }
     const sig = L => L.map(([k, a, b]) => `${k}:${a}:${b}`).sort().join('|');
-    const mine = lines.filter(l => l.max > 0 || l.min < 0).map(l => [KEYS.indexOf(l.key), l.min, l.max]); if (mine.length < 2) return null;
-    const m = sig(mine), hits = ITEMS.filter(i => i[2].length === mine.length && sig(i[2]) === m);
+    const HUNT = KEYS.indexOf('Arme de chasse'), mine = lines.filter(l => l.key !== 'Arme de chasse' && (l.max > 0 || l.min < 0)).map(l => [KEYS.indexOf(l.key), l.min, l.max]); if (mine.length < 2) return null;
+    const m = sig(mine), hits = ITEMS.filter(i => sig(i[2].filter(x => x[0] !== HUNT)) === m);
     if (!hits.length || new Set(hits.map(h => h[1])).size > 1) return null;
     return { name: hits.length === 1 ? hits[0][0] : '', level: hits[0][1] };
   }

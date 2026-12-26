@@ -24,7 +24,7 @@ const pools = {};
 function pool(i) {
   if (pools[i]) return pools[i]; const t = META.tranches[i], worn = Object.fromEntries(t.items);
   const names = new Set([...Object.keys(worn), ...ITEMS.filter(x => x[1] >= t.min && x[1] <= t.max).map(x => x[0])]);
-  return pools[i] = [...names].map(n => potential(n)).filter(x => x && x.sale).map(x => {
+  return pools[i] = [...names].map(n => potential(n)).filter(x => x && x.sale && x.level <= t.max).map(x => {
     const share = (worn[x.name] || 0) / t.n, guide = (GUIDE[x.name] || []).filter(([a, b]) => a <= t.max && b >= t.min), patch = patchNames.has(x.name);
     // La demande d'abord (portés, guides), puis ce que la FM peut apporter.
     const want = share + (guide.length ? 0.06 : 0) + (patch ? 0.03 : 0) + 0.01, gain = (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4);

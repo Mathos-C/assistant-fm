@@ -18,7 +18,7 @@ try:
             h=page(a,b,p*24); time.sleep(1.5); blocs=h.split('class="preview-container"')[1:]
             for x in blocs:
                 noms={flat(html.unescape(t)) for t in re.findall(r'class="item-box item-box-[a-z]+"\s*data-toggle="tooltip" title="([^"]*)"',x)}
-                it=frozenset(n for n in noms if n in ITEMS)
+                it=frozenset(n for n in noms if n in ITEMS and ITEMS[n][1]<=b) # builds « niveau 1 » portant des items 200
                 if len(it)<5 or it in vus: continue # build vide ou copie identique
                 vus.add(it); c.update(it)
             if len(blocs)<24: break

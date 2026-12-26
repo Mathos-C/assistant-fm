@@ -29,7 +29,7 @@ new['Arme de chasse']=STATS['Arme de chasse']
 perdu=[k for k in STATS if k not in new]
 if perdu: sys.exit('Stats disparues, rien n\'est modifié : '+', '.join(perdu))
 STATS=new; data=src[:i0]+json.dumps(new,ensure_ascii=False,indent=0)+src[i1:]
-q=[('$limit',50)]+[('typeId[$in][]',t) for t in T]+[('$select[]',x) for x in('id','name','level','effects','typeId','exchangeable','isSaleable')]
+q=[('$limit',50)]+[('typeId[$in][]',t) for t in T]+[('$select[]',x) for x in('id','name','level','effects','typeId','exchangeable','isSaleable','dropMonsterIds')]
 n=get('items',q)['total']
 with ThreadPoolExecutor(5) as p: pages=list(p.map(lambda s:get('items',q+[('$skip',s),('$sort[id]',1)])['data'],range(0,n,50)))
 items={i['id']:i for g in pages for i in g}.values()
@@ -48,9 +48,10 @@ for i in items:
         if k not in STATS: miss[k]=miss.get(k,0)+1; continue
         a,b=e['from'],e['to'] or e['from']
         if neg: a,b=-b,-a
+        if k=='Arme de chasse': a=b=1 # effet sans valeur
         L.append([keys.index(k),min(a,b),max(a,b)])
     lie=any(((E.get(e['effectId'],{}).get('description') or {}).get('fr') or '').startswith('Lié') for e in i.get('effects') or [])
-    if L: out.append([i['name']['fr'],i['level'],L,T[i['typeId']],0 if lie or not i.get('exchangeable',True) or not i.get('isSaleable',True) else 1])
+    if L: out.append([i['name']['fr'],i['level'],L,T[i['typeId']],0 if lie or not i.get('exchangeable',True) or not i.get('isSaleable',True) else 1,1 if i.get('dropMonsterIds') else 0])
 out.sort(key=lambda o:(o[0],o[1]))
 old=open('src/items.js').read(); OLD=json.loads(old[old.index('const ITEMS = ')+14:old.index(';\nif')])
 if len(out)<0.95*len(OLD): sys.exit('Trop peu d\'items reçus (%d contre %d), rien n\'est modifié.'%(len(out),len(OLD)))
@@ -58,7 +59,7 @@ A={(o[0],o[1]):o[2] for o in OLD}; B={(o[0],o[1]):o[2] for o in out}
 nv=[k[0] for k in B if k not in A]; mod=[k[0] for k in B if k in A and sorted(A[k])!=sorted(B[k])]; dis=[k[0] for k in A if k not in B]
 today=datetime.date.today().strftime('%d/%m/%Y')
 open('src/data.js','w').write(data)
-open('src/items.js','w').write('// Source : DofusDB (tools/maj.py). [nom, niveau, [[index de stat, min, max]…], type, vendable]\nconst ITEMS_DATE = "'+today+'";\nconst ITEMS = '+json.dumps(out,ensure_ascii=False,separators=(',',':'))+';\nif (typeof module !== "undefined") module.exports = { ITEMS, ITEMS_DATE };\n')
+open('src/items.js','w').write('// Source : DofusDB (tools/maj.py). [nom, niveau, [[index de stat, min, max]…], type, vendable, dropable]\nconst ITEMS_DATE = "'+today+'";\nconst ITEMS = '+json.dumps(out,ensure_ascii=False,separators=(',',':'))+';\nif (typeof module !== "undefined") module.exports = { ITEMS, ITEMS_DATE };\n')
 print('Données du %s : %d items, %d nouveaux, %d modifiés, %d retirés'%(today,len(out),len(nv),len(mod),len(dis)))
 for t,l in(('Nouveaux',nv),('Modifiés',mod),('Retirés',dis)):
     if l: print(t+' : '+', '.join(l[:40]))

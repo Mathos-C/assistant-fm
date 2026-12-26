@@ -1,0 +1,18 @@
+// Banque d'items : filtres, comparaison, brisage, coefficients par serveur.
+const { chromium } = require('playwright'), path = require('path');
+(async () => { const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1180, height: 1000 } }), errs = [], ok = (n, c) => { if (!c) throw Error(n); console.log('ok', n); }; p.on('pageerror', e => errs.push(e.message.slice(0, 200))); const ev = f => p.evaluate(f);
+  await p.goto('file://' + path.resolve('dist/index.html')); const t0 = Date.now(); await p.click('[data-tab=banque]'); ok('2 910 items, affichés en ' + (Date.now() - t0) + ' ms', /2.910 items/.test(await p.innerText('#bcount')));
+  await p.selectOption('#bstatadd', 'Vitalité'); await p.selectOption('#bstatadd', '% Critique'); await p.fill('[data-smin="0"]', '100'); await p.keyboard.press('Tab'); await p.fill('#bmax', '120'); await p.keyboard.press('Tab');
+  ok('filtre : 100+ Vitalité et Critique, niveau 120 max', await ev(() => { const L = found(); return L.length > 3 && L.every(x => x.level <= 120 && x.lines.some(l => l.key === 'Vitalité' && l.max >= 100) && x.lines.some(l => l.key === '% Critique')); }));
+  await ev(() => { B.stats = []; B.max = 200; $('bmax').value = 200; });
+  // Formule vérifiée à la main : niveau 200, 50 Force fixe → (3 × 50 × 1 × 200 / 200 + 1) = 151 runes Fo à 100 %
+  ok('formule de brisage', await ev(() => { prices.Fo = 10; const v = breaking({ level: 200, lines: [{ key: 'Force', val: 50, min: 50, max: 50 }] }).v; delete prices.Fo; return Math.abs(v - 151 * 10 * 0.98) < 0.01; }));
+  ok('focus plus rentable sur la rune chère', await ev(() => { prices.Fo = 1; prices['Ga Pa'] = 90000; const r = breaking({ level: 200, lines: [{ key: 'Force', val: 50 }, { key: 'PA', val: 1 }] }); delete prices.Fo; delete prices['Ga Pa']; return r.focus === 'PA'; }));
+  await p.selectOption('#bbut', 'briser'); ok('règles de brisage', await ev(() => found().length > 100 && found().every(x => !popular(x.name) && !x.drop && recipe(x.name)))); console.log('candidats :', await ev(() => found().length));
+  await ev(() => { for (const r of ALL) { prices[r.name] = r.w * 60; pdates[r.name] = Date.now(); } });
+  await p.selectOption('#bbut', ''); for (const n of ['Coiffe du Royalmouth', 'Bâton Cornu', 'Gelano', 'Bague de Corruption', 'Arc Déroutant']) { await p.fill('#bq', n); await p.click(`#blist [data-sel="${n}"]`); } await p.fill('#bq', ''); ok('5 items, pas un de plus', await ev(() => B.sel.length === 5) && await p.locator('#blist input:not([disabled]):not(:checked)').count() === 0);
+  await ev(() => { setRes('Bâton Cornu', 2845, 'main'); setRes('Arc Déroutant', 2864, 'main'); setRes('Coiffe du Royalmouth', 90000, 'main'); drawBanque(); }); const c = await p.innerText('#bcmp'); ok('conseils', /À FM/.test(c) && /Rentable à briser si/.test(c));
+  await p.fill('[data-coef="Bâton Cornu"]', '900'); await p.keyboard.press('Tab'); ok('verdict selon le coefficient', /Au coefficient 900 %, tu (gagnes|perds)/.test(await p.innerText('#bcmp'))); await ev(() => scrollTo(0, 0)); await p.screenshot({ path: process.argv[2] + '/banque.png' });
+  const t1 = Date.now(); await p.selectOption('#btri', 'seuil'); console.log('tri par seuil', Date.now() - t1, 'ms');
+  await p.selectOption('#srv', 'Draconiros'); ok('coefficient séparé par serveur', await ev(() => !coefs['Bâton Cornu'])); await p.selectOption('#srv', 'Dakal'); ok('retrouvé', await ev(() => coefs['Bâton Cornu'][0] === 900 && PER('Dakal').coefs['Bâton Cornu'][0] === 900));
+  console.log('erreurs', errs); await b.close(); process.exit(errs.length ? 1 : 0); })().catch(e => { console.log('FAIL', e.message.slice(0, 300)); process.exit(1); });
