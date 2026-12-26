@@ -15,7 +15,7 @@ const statName = k => { for (const [, l] of Object.values(GROUPS)) for (const [k
 const wornBy = {}; META.tranches.forEach(t => t.items.forEach(([n, c]) => { const l = itemIndex[flatN(n)]?.[1] || 0, s = c / t.n; if (l <= t.max && s > (wornBy[n]?.s || 0)) wornBy[n] = { s, t: t.min === t.max ? `${t.min}` : `${t.min} à ${t.max}` }; }));
 const bank = ITEMS.map(i => ({ name: i[0], level: i[1], type: i[3], sale: i[4] !== 0, drop: i[5] === 1, set: i[6] || '', lines: i[2].map(([k, min, max]) => ({ key: statKeys[k], min, max, val: (min + max) / 2, role: 'garder' })) }));
 const ARMS = [...new Set(bank.filter(x => catOf(x) === 'Arme').map(x => x.type))].sort((a, b) => a.localeCompare(b));
-const byName = Object.fromEntries(bank.map(x => [x.name, x])), popular = n => (wornBy[n]?.s || 0) >= 0.05 || !!GUIDE[n]?.length;
+const byName = Object.fromEntries(bank.map(x => [x.name, x])), popular = n => (wornBy[n]?.s || 0) >= 0.05 || citedBy(n).length > 0;
 const prom = x => x.lines.filter(l => l.val > 0 && !STATS[l.key].unique);
 // Poids généré par ligne au brisage (coefficient 100 %) : 3 × jet × poids × niveau / 200 + 1.
 const breakWeight = x => prom(x).reduce((s, l) => s + 3 * l.val * Engine.W(l.key) * x.level / 200 + 1, 0);
@@ -51,7 +51,7 @@ function compareHtml(X) {
   return `<table class="cmp"><thead><tr><th></th>${X.map(x => `<th><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span><br><button class="link nm" data-sel="${esc(x.name)}">Retirer</button></th>`).join('')}</tr></thead><tbody>
   ${tr('Statut', (x, v) => `${stPill(v.st)}<br><span class="mut">${esc(v.st?.why || 'Peu porté, et rien de relevé pour l\'instant.')}</span>`)}
   ${tr('Porté par', x => wornBy[x.name] ? `${Math.max(1, Math.round(wornBy[x.name].s * 100))} % <span class="mut">des builds ${wornBy[x.name].t}</span>` : '<span class="mut">rare</span>')}
-  ${tr('Cité par un guide', x => GUIDE[x.name] ? `Oui <span class="mut">(${esc([...new Set(GUIDE[x.name].map(g => g[2]))].join(', '))})</span>` : 'Non')}
+  ${tr('Cité par', x => citedBy(x.name).length ? esc(citedBy(x.name).join(', ')) : '<span class="mut">aucune source</span>')}
   ${tr('Difficulté de FM', (x, v) => `${v.d.label}<br><span class="mut">${esc(v.d.why.slice(0, 2).join(', '))}</span>`)}
   ${tr('Runes pour un beau jet', x => { const r = runeCost(x); return r.missing.length ? '<span class="mut">prix manquants</span>' : `${fmt(r.t)}<br><span class="mut">si tout passe</span>`; })}
   ${tr('Obtenir l\'item', (x, v) => v.c ? `${fmt(v.c.v)} <span class="mut">(${v.c.how})</span>` : '<span class="mut">prix à relever</span>')}

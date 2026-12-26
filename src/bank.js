@@ -110,7 +110,7 @@ function drawDash() {
 $('hrows').addEventListener('change', e => { const d = e.target.dataset, h = hist[d.h]; if (!h) return; const o = { [d.hf]: d.hf === 'status' ? e.target.value : num(e.target.value) }; if (d.hf === 'sold' && o.sold) o.status = 'vendu'; upd(h, o); drawDash(); });
 $('hrows').addEventListener('click', e => { const i = e.target.dataset.del; if (i != null && confirm(`Supprimer « ${hist[i].name} » de l'historique ?`)) { hist.splice(i, 1); save('hist', hist); drawDash(); } });
 const PER = srv => ({ prices: load('prices', {}, srv), pdates: load('pdates', {}, srv), psrc: load('psrc', {}, srv), carnet: load('carnet', {}, srv), res: load('res', {}, srv), coefs: load('coefs', {}, srv), marche: load('marche', {}, srv), brise: load('brise', {}, srv) });
-$('export').onclick = () => { const servers = Object.fromEntries(SERVERS.map(s => [s, PER(s)]).filter(([, d]) => Object.values(d).some(o => Object.keys(o).length))), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 2, server, servers, hist, stats, tries })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+$('export').onclick = () => { const servers = Object.fromEntries(SERVERS.map(s => [s, PER(s)]).filter(([, d]) => Object.values(d).some(o => Object.keys(o).length))), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 2, server, servers, hist, stats, tries, sources })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
 $('import').onclick = () => $('ifile').click();
 $('ifile').onchange = async e => {
   try {
@@ -121,7 +121,7 @@ $('ifile').onchange = async e => {
     const all = d.servers || { Dakal: d };
     for (const srv of SERVERS) { const x = all[srv]; for (const k of SCOPED) if (!x) localStorage.removeItem(skey(k, srv)); else localStorage.setItem(skey(k, srv), JSON.stringify(k === 'carnet' ? cleanCarnet(x.carnet) : k === 'psrc' ? x.psrc || {} : k === 'brise' ? nums(x.brise) : k === 'res' ? cleanRes(x.res) : k === 'marche' ? cleanMarche(x.marche) : k === 'coefs' ? Object.fromEntries(Object.entries(x.coefs || {}).filter(([, v]) => Array.isArray(v)).map(([n, v]) => [n, v.map(num)])) : nums(x[k]))); }
     hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
-    for (const [k, v] of Object.entries({ hist, stats, tries })) save(k, v); setServer(SERVERS.includes(d.server) ? d.server : server); view('dash'); say('Sauvegarde restaurée.');
+    sources = cleanSources(d.sources); indexSources(); for (const [k, v] of Object.entries({ hist, stats, tries, sources })) save(k, v); setServer(SERVERS.includes(d.server) ? d.server : server); view('dash'); say('Sauvegarde restaurée.');
   } catch { say('Ce fichier n\'est pas une sauvegarde de l\'Assistant FM.'); } finally { e.target.value = ''; }
 };
 $('dsrv').onclick = e => { if (e.target.dataset.all == null) return; allSrv = !!e.target.dataset.all; drawDash(); };
