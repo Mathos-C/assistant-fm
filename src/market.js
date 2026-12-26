@@ -128,7 +128,19 @@ const Market = (() => {
     else if (k.length >= 8) { const max = k.length >= 18 ? 2 : 1; let b = max + 1, n = 0; for (const x of keys) if (Math.abs(x.length - k.length) <= max) { const d = Reader.dist(k, x); if (d < b) { b = d; n = 1; hit = names[x]; } else if (d === b && b <= max) n++; } if (b > max || n > 1) hit = null; }
     return memo[k] = hit;
   }
+  // Encyclopédie : une ligne par objet, nom à gauche et prix moyen à droite.
+  async function readEncy(src, at) {
+    const { x, y, U, H, cat, prix, niv } = at, k = 2.6 / U, top = y + 15 * U, h = Math.min(H - top, 672 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k, hgt = l => l.bbox.y1 - l.bbox.y0;
+    const names = await Reader.ocr(Reader.crop(src, x + 2 * U, top, Math.min(430 * U, cat - x - 38 * U), h, k, true), 6), pr = await Reader.ocr(Reader.crop(src, niv + 48 * U, top, prix - niv + 30 * U, h, k, true, true), 6, '0123456789 ');
+    const hs = pr.lines.map(hgt).sort((a, b) => a - b), hm = hs[hs.length >> 1] || 0, out = [];
+    for (const l of names.lines) {
+      const t = l.text.replace(/^[^A-Za-zÀ-ÿ"«]+/, '').trim(), p = pr.lines.find(p => Math.abs(mid(p) - mid(l)) < 12 * U && hgt(p) > hm * 0.75), price = p && digits(p.text); if (t.length < 3 || !price) continue;
+      const name = findName(t); if (name) out.push({ name, rune: /^Rune /.test(name) ? findRune(name) : null, price });
+    }
+    return out;
+  }
   async function readList(src, at) {
+    if (at.cat) return readEncy(src, at);
     const { x, y, U, H } = at, k = 2.6 / U, top = y + 15 * U, h = Math.min(H - top, 628 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k;
     const names = await Reader.ocr(Reader.crop(src, x - 5 * U, top, 215 * U, h, k, true), 6), pr = await Reader.ocr(Reader.crop(src, x + 285 * U, top, 122 * U, h, k, true, true), 6, '0123456789 ');
     const out = [];
@@ -196,6 +208,8 @@ const Market = (() => {
     const L = wordsOf(full.lines, z), words = flatWords(L), cut = cutter(src, U), title = (x, y, w) => titleAt(src, U, x, y, w);
     const nom = words.find(w => w.n === 'nom' && words.some(p => /^niveau/.test(p.n) && Math.abs(p.y - w.y) < 9 * U && p.x - w.x > 150 * U && p.x - w.x < 290 * U));
     if (nom) { out.listAt = { x: nom.x, y: nom.y, U, H: H0, W: W0 }; out.list = await readList(src, out.listAt); }
+    const row = w => words.filter(p => Math.abs(p.y - w.y) < 9 * U), enc = words.find(w => w.n === 'nom' && row(w).some(p => /^categorie/.test(p.n) && p.x > w.x + 300 * U));
+    if (enc && !nom) { const r = row(enc), f = n => r.find(p => n.test(p.n))?.x; const c = f(/^categorie/), n = f(/^niveau/), p = f(/^prix/); if (n && p) { out.listAt = { x: enc.x, y: enc.y, U, H: H0, W: W0, cat: c, niv: n, prix: p }; out.list = await readList(src, out.listAt); } }
     // Panneau des offres : en-tête « Lot … Prix »
     const lot = words.find(w => w.n === 'lot' && words.some(p => p.n === 'prix' && Math.abs(p.y - w.y) < 9 * U && p.x - w.x > 150 * U && p.x - w.x < 290 * U));
     if (lot) { Object.assign(out, await readOffers(src, lot, U, H0)); out.lotAt = { x: lot.x, y: lot.y, U, W: W0, H: H0 }; }

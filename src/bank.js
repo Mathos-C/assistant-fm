@@ -11,14 +11,14 @@ function setPrice(name, val, src) {
 }
 // Prix lus à l'écran, acceptés après deux lectures identiques (la liste peut être en train de défiler).
 function absorbPrices(r) {
-  const was = pseen; pseen = (r.list?.length || 0) + (r.offers?.length ? 1 : 0); if (pricing && was !== pseen) setTimeout(() => { drawPrices(); redrawCraft(); });
+  const was = pseen; pseen = (r.list?.length || 0) + (r.offers?.length ? 1 : 0); if (pricing && was !== pseen) setTimeout(() => { drawPrices(); redrawBanque(); });
   const seen = (r.list || []).map(x => [x.name, x.rune, x.price, 'moyen']), n = r.name && r.offers?.length && Market.findName(r.name);
   if (n) seen.push([n, /^Rune /.test(n) ? Market.findRune(n) : null, Math.ceil(Math.min(...r.offers.map(o => o.unit))), 'exact']);
   let ok = 0;
   for (const [name, rune, p, src] of seen) {
     const id = name + src; if (pcand[id] === p && (rune ? setPrice(rune, p, src) : setRes(name, p, src))) { ok++; plast = [`${rune || name} ${fmt(p)}`, ...plast.filter(x => !x.startsWith((rune || name) + ' '))].slice(0, 5); } pcand[id] = p;
   }
-  if (ok) { drawPrices(); redrawCraft(); } return ok;
+  if (ok) { drawPrices(); redrawBanque(); } return ok;
 }
 const age = n => { if (!prices[n]) return ['à renseigner', 1]; const d = (Date.now() - (pdates[n] || 0)) / DAY; return [`${d < 1 ? 'à jour' : pdates[n] ? `il y a ${Math.floor(d)} j` : 'date inconnue'}${psrc[n] === 'moyen' ? ' · moyen' : ''}`, d >= 1]; };
 function rows(list) {
@@ -135,6 +135,6 @@ $('srv').innerHTML = SERVERS.map(s => `<option>${esc(s)}</option>`).join(''); $(
 $('srv').onchange = e => {
   if (S?.started) { e.target.value = server; return say(`Termine d'abord la FM en cours sur ${server} : ses prix de runes en dépendent.`); }
   const was = pricing; setServer(e.target.value); const v = document.body.dataset.view; view(v);
-  if (v === 'gate') openGate(); else if (v === 'etude') drawStudy(); else if (v === 'prix' && was) { pricing = true; drawPrices(); } else if (v === 'craft') { pricing = was; drawCraft(); }
+  if (v === 'gate') openGate(); else if (v === 'etude') drawStudy(); else if (v === 'prix' && was) { pricing = true; drawPrices(); } else if (v === 'banque') { pricing = was; drawBanque(); }
   say(`Serveur ${server} : ses prix de runes et son carnet sont chargés.`);
 };

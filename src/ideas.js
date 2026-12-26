@@ -62,12 +62,11 @@ function drawIdeas() {
   const all = ranked(), need = toSurvey();
   $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
-  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}</td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-cr="${esc(c.name)}">Fabriquer</button><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
+  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}</td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
   const d = e.target.dataset;
-  if (d.cr) return openCraft(d.cr);
   if (d.tr != null) { F.n = 25; tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) unfollow(d.unf); else return;
   drawIdeas();
 });

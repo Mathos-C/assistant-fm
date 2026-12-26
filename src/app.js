@@ -122,7 +122,7 @@ function played() {
 }
 const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / 0.98);
 function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
-const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'craft', 'banque'];
+const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'banque'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
 let flowView = 'intro', path = 'fm', popping = false;
 // Étapes déjà vues : on peut y revenir, en arrière comme en avant, si leurs données existent encore.
@@ -145,8 +145,8 @@ function view(v) {
   $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = `<li class="prev"><button data-go="${prev ? prev[0] : 'intro'}">← ${prev ? 'Retour' : 'Accueil'}</button></li>` + st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${i !== at && canGo(k) ? `<button class="link" data-go="${k}">${t}</button>` : t}</li>`).join('') + (next ? `<li class="next"><button data-go="${next[0]}">Suivant : ${next[1]} →</button></li>` : '');
   if (!popping && history.state?.v !== v) try { history[history.state ? 'pushState' : 'replaceState']({ v }, ''); } catch { /* sans historique */ }
   $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
-  $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'craft'].includes(v) || !('documentPictureInPicture' in window);
-  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'craft') drawCraft(); if (v === 'banque') drawBanque(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
+  $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'banque'].includes(v) || !('documentPictureInPicture' in window);
+  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
   badge(); pipDraw();
 }
 document.addEventListener('click', e => { const t = e.target.closest?.('[data-tab]')?.dataset.tab; if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
@@ -154,7 +154,7 @@ $('goFm').onclick = () => { reached.clear(); path = 'fm'; plan = null; view('sca
 $('back').onclick = () => { live = true; lastPrint = ''; view('live'); refresh(); };
 $('bnew').onclick = () => view('intro');
 // L'overlay montre toujours ce qui se passe : prix, étude ou FM.
-function pipDraw() { if (pip) pip.document.body.innerHTML = pricing ? ($('craft').hidden ? priceCard() : craftCard()) : studying ? studyCard() : S && advice ? cardHtml() : '<div class="adv"><p>En attente.</p></div>'; }
+function pipDraw() { if (pip) pip.document.body.innerHTML = pricing ? ($('banque').hidden ? priceCard() : bankCard()) : studying ? studyCard() : S && advice ? cardHtml() : '<div class="adv"><p>En attente.</p></div>'; }
 function cardHtml() {
   const a = advice, lim = S.budget, pct = lim ? Math.min(100, S.spent / lim * 100) : 0;
   const foot = `<div class="foot"><div><span>Dépensé</span><b>${fmt(S.spent)}</b></div><div><span>Limite</span><b>${lim ? fmt(lim) : 'aucune'}</b></div><div><span>Reliquat</span><b>${String(S.reliquat).replace('.', ',')}</b></div></div>${lim ? `<div class="meter"><i style="width:${pct}%"></i></div>` : ''}`;
@@ -237,7 +237,7 @@ $('market').onchange = e => { S.resale = +e.target.value || 0; const o = S.other
 $('fix').onchange = e => { S.spent = +e.target.value || 0; refresh(); };
 $('pip').onclick = async () => {
   // Ouvrir l'overlay depuis la base de prix lance aussi la lecture.
-  if (!pricing && video) { if (!$('prix').hidden) $('pscan').click(); if (!$('craft').hidden) $('cfscan').click(); }
+  if (!pricing && video) { if (!$('prix').hidden) $('pscan').click(); if (!$('banque').hidden) $('bscanp').click(); }
   if (pip) return pip.focus();
   pip = await documentPictureInPicture.requestWindow({ width: 380, height: 330 });
   pip.document.addEventListener('click', act); pip.document.head.append($('css').cloneNode(true)); pip.document.body.className = 'pip'; pip.addEventListener('pagehide', () => { pip = null; }); pipDraw();
