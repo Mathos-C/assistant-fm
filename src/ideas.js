@@ -9,7 +9,7 @@ function loadCarnet() {
 function unfollow(name) { for (const s of SERVERS) { const c = load('carnet', null, s); if (c?.[name]) { delete c[name]; localStorage.setItem(skey('carnet', s), JSON.stringify(c)); } } delete carnet[name]; save('carnet', carnet); }
 let carnet = loadCarnet(), tranche = load('tranche', META.tranches.length - 1);
 const VERDICT = { yes: ['À tenter', 'bonne', 0], maybe: ['Risqué', 'moyenne', 1], wait: ['À compléter', '', 2], no: ['À éviter', 'faible', 4] };
-const flatN = s => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+const flatN = s => s.toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').normalize('NFD').replace(/[^a-z0-9]/g, '');
 const itemIndex = Object.fromEntries(ITEMS.map(i => [flatN(i[0]), i]));
 const statKeys = Object.keys(STATS);
 // Ce que la FM peut apporter à un item : écart de jet, difficulté, et type d'intérêt.
@@ -43,7 +43,7 @@ const canon = n => itemIndex[flatN(n)]?.[0] || ITEMS.find(i => Market.same(i[0],
 // Chaque étude de l'HDV met le carnet à jour toute seule.
 function noteStudy() {
   if (!study || (!study.offers.length && !study.sales)) return;
-  const a = Market.assess({ ...study, prices }), n = canon(study.name); follow(n); const c = carnet[n];
+  const a = assessStudy(), n = canon(study.name); follow(n); const c = carnet[n];
   Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0 });
   const day = new Date().toISOString().slice(0, 10), last = c.hist.at(-1); if (last?.[0] === day) c.hist.pop(); c.hist = [...c.hist, [day, Math.round(c.floor), c.median]].slice(-60);
   save('carnet', carnet);
@@ -62,11 +62,12 @@ function drawIdeas() {
   const all = ranked(), need = toSurvey();
   $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
-  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}</td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
+  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}</td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-cr="${esc(c.name)}">Fabriquer</button><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
   const d = e.target.dataset;
+  if (d.cr) return openCraft(d.cr);
   if (d.tr != null) { F.n = 25; tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) unfollow(d.unf); else return;
   drawIdeas();
 });

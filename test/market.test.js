@@ -1,4 +1,4 @@
-const t = require('node:test'), A = require('node:assert'); globalThis.Engine = require('../src/engine.js');
+const t = require('node:test'), A = require('node:assert'); globalThis.Engine = require('../src/engine.js'); globalThis.RECETTES = require('../src/recettes.js').RECETTES;
 const M = require('../src/market.js');
 const tpl = [{ key: 'Agilité', min: 7, max: 10 }, { key: 'Dommages Air', min: 1, max: 1 }], big = [{ key: 'Force', min: 30, max: 50 }, { key: 'Vitalité', min: 100, max: 150 }];
 const o = (unit, a, b, k = big) => ({ lot: 1, price: unit, unit, jet: [{ key: k[0].key, val: a }, { key: k[1].key, val: b }] });
@@ -23,3 +23,12 @@ t('chaque nom de rune est retrouvé sans confusion', () => {
   for (const s of Object.values(STATS)) for (const [r] of s.runes) A.equal(M.findRune('Rune ' + r), r);
 });
 t('Rune de chasse reconnue dans l\'HDV', () => { A.equal(M.findRune('Rune de chasse'), 'Chasse'); A.equal(M.findRune('Rune de forgemagie'), null); });
+t('fabriquer moins cher change la marge et le conseil', () => {
+  const offers = [o(10000, 32, 105), o(12000, 38, 120), o(60000, 50, 148)], a = M.assess({ tpl: big, offers, sales, prices }), b = M.assess({ tpl: big, offers, sales, prices, craft: 4000 }), c = M.assess({ tpl: big, offers, sales, prices, craft: 15000 });
+  A.equal(b.buy, 4000); A.ok(b.budget > a.budget); A.equal(c.buy, a.buy); A.ok(b.notes.some(n => /moins cher que l'acheter/.test(n)));
+});
+t('noms de l\'HDV : exacts, petite erreur, coupés, inconnus', () => {
+  Reader.dist = (a, b) => { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(q[j - 1] + 1, p[j] + 1, p[j - 1] + (a[i - 1] !== b[j - 1])); p = q; } return p[b.length]; };
+  A.equal(M.findName('Gelée Bleuet'), 'Gelée Bleuet'); A.equal(M.findName('Bec de Zéphyveme'), null); A.equal(M.findName('Queue de Chapardan'), 'Queue de Chapardam'); A.equal(M.findName('Rune Pa Vi'), 'Rune Pa Vi'); A.equal(M.findName('Corne de Boufmouth de g...'), 'Corne de Boufmouth de guerre'); A.equal(M.findName('Marteau à bidules inconnu'), null);
+  let bad = 0; for (const n of RECETTES.ing) if (M.findName(n) !== n) bad++; A.ok(bad <= 3, bad + ' noms confondus');
+});

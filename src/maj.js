@@ -31,4 +31,3 @@ function drawMaj() {
   }).join('') || '<div class="card"><p>Aucun changement d\'équipement repéré entre la bêta et le jeu.</p></div>';
 }
 $('majs').addEventListener('click', e => { const n = e.target.dataset.fol; if (n) { follow(n); drawMaj(); } });
-view('intro');

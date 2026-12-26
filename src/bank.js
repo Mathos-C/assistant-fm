@@ -11,14 +11,14 @@ function setPrice(name, val, src) {
 }
 // Prix lus à l'écran, acceptés après deux lectures identiques (la liste peut être en train de défiler).
 function absorbPrices(r) {
-  const was = pseen; pseen = (r.list?.length || 0) + (r.offers?.length && /^rune /i.test(r.name || '') ? 1 : 0); if (pricing && was !== pseen) setTimeout(drawPrices);
-  const seen = (r.list || []).map(x => [x.rune, x.price, 'moyen']), n = r.name && /^rune /i.test(r.name) && Market.findRune(r.name);
-  if (n && r.offers?.length) seen.push([n, Math.ceil(Math.min(...r.offers.map(o => o.unit))), 'exact']);
+  const was = pseen; pseen = (r.list?.length || 0) + (r.offers?.length ? 1 : 0); if (pricing && was !== pseen) setTimeout(() => { drawPrices(); redrawCraft(); });
+  const seen = (r.list || []).map(x => [x.name, x.rune, x.price, 'moyen']), n = r.name && r.offers?.length && Market.findName(r.name);
+  if (n) seen.push([n, /^Rune /.test(n) ? Market.findRune(n) : null, Math.ceil(Math.min(...r.offers.map(o => o.unit))), 'exact']);
   let ok = 0;
-  for (const [name, p, src] of seen) {
-    const id = name + src; if (pcand[id] === p) { if (setPrice(name, p, src)) { ok++; plast = [name, ...plast.filter(x => x !== name)].slice(0, 5); } } pcand[id] = p;
+  for (const [name, rune, p, src] of seen) {
+    const id = name + src; if (pcand[id] === p && (rune ? setPrice(rune, p, src) : setRes(name, p, src))) { ok++; plast = [`${rune || name} ${fmt(p)}`, ...plast.filter(x => !x.startsWith((rune || name) + ' '))].slice(0, 5); } pcand[id] = p;
   }
-  if (ok) drawPrices(); return ok;
+  if (ok) { drawPrices(); redrawCraft(); } return ok;
 }
 const age = n => { if (!prices[n]) return ['à renseigner', 1]; const d = (Date.now() - (pdates[n] || 0)) / DAY; return [`${d < 1 ? 'à jour' : pdates[n] ? `il y a ${Math.floor(d)} j` : 'date inconnue'}${psrc[n] === 'moyen' ? ' · moyen' : ''}`, d >= 1]; };
 function rows(list) {
@@ -29,7 +29,7 @@ function rows(list) {
 function drawPrices() {
   document.querySelectorAll('[data-p]').forEach(i => { if (i !== document.activeElement) i.value = prices[i.dataset.p] ?? ''; });
   document.querySelectorAll('[data-age]').forEach(e => { const [t, o] = age(e.dataset.age); e.textContent = (o ? '⚠ ' : '') + t; e.className = 'src' + (o ? ' o' : ''); });
-  const last = plast.length ? 'Derniers prix lus : ' + plast.map(n => `${n} ${fmt(prices[n])}`).join(', ') + '.' : '';
+  const last = plast.length ? 'Derniers prix lus : ' + plast.join(', ') + '.' : '';
   if (S) { const m = toUpdate(), t = runeList().length; $('gtitle').textContent = m.length ? `${m.length} prix sur ${t} à mettre à jour sur ${server}` : `Tous les prix sont à jour sur ${server}`; $('go').textContent = m.length ? 'Continuer sans tout mettre à jour' : 'C\'est parti, on forgemage'; $('glast').textContent = eye() + ' ' + last; }
   $('pinfo').textContent = `${server} : ${ALL.filter(r => fresh(r.name)).length} prix à jour sur ${ALL.length}. ${pricing ? eye() + ' ' : ''}${last}`; $('pscan').textContent = pricing ? 'Arrêter la lecture' : 'Lire les prix dans l\'HDV'; badge(); pipDraw();
 }
@@ -42,7 +42,7 @@ function openGate() { live = false; view('gate'); pricing = true; pseen = null; 
 const eye = () => !video ? 'Partage d\'abord l\'écran du jeu dans l\'appli.' : pseen == null ? 'Je cherche l\'HDV runes sur ton écran…' : !pseen ? 'Je ne vois pas la liste de l\'HDV runes. Affiche-la en entier, et place cet overlay à côté, pas dessus.' : `${pseen} rune${pseen > 1 ? 's' : ''} vue${pseen > 1 ? 's' : ''} à l'écran. Fais défiler la liste lentement.`;
 function priceCard() {
   const gate = flowView === 'gate' && !$('gate').hidden, list = gate ? toUpdate() : ALL.filter(r => !fresh(r.name));
-  return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix · ${esc(server)}</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? 'Lus : ' + esc(plast.map(n => `${n} ${fmt(prices[n])}`).join(', ')) : ''}</p></div>`;
+  return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix · ${esc(server)}</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? 'Lus : ' + esc(plast.join(', ')) : ''}</p></div>`;
 }
 document.addEventListener('change', e => { const n = e.target.dataset?.p; if (n) { setPrice(n, +e.target.value, 'main'); drawPrices(); } });
 $('pq').oninput = $('pold').onchange = () => drawBank();
@@ -109,7 +109,7 @@ function drawDash() {
 }
 $('hrows').addEventListener('change', e => { const d = e.target.dataset, h = hist[d.h]; if (!h) return; const o = { [d.hf]: d.hf === 'status' ? e.target.value : num(e.target.value) }; if (d.hf === 'sold' && o.sold) o.status = 'vendu'; upd(h, o); drawDash(); });
 $('hrows').addEventListener('click', e => { const i = e.target.dataset.del; if (i != null && confirm(`Supprimer « ${hist[i].name} » de l'historique ?`)) { hist.splice(i, 1); save('hist', hist); drawDash(); } });
-const PER = srv => ({ prices: load('prices', {}, srv), pdates: load('pdates', {}, srv), psrc: load('psrc', {}, srv), carnet: load('carnet', {}, srv) });
+const PER = srv => ({ prices: load('prices', {}, srv), pdates: load('pdates', {}, srv), psrc: load('psrc', {}, srv), carnet: load('carnet', {}, srv), res: load('res', {}, srv) });
 $('export').onclick = () => { const servers = Object.fromEntries(SERVERS.map(s => [s, PER(s)]).filter(([, d]) => Object.values(d).some(o => Object.keys(o).length))), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 2, server, servers, hist, stats, tries })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
 $('import').onclick = () => $('ifile').click();
 $('ifile').onchange = async e => {
@@ -119,7 +119,7 @@ $('ifile').onchange = async e => {
     const nums = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, num(v)]));
     // Les anciennes sauvegardes n'avaient pas de serveur : elles viennent de Dakal.
     const all = d.servers || { Dakal: d };
-    for (const srv of SERVERS) { const x = all[srv]; for (const k of SCOPED) if (!x) localStorage.removeItem(skey(k, srv)); else localStorage.setItem(skey(k, srv), JSON.stringify(k === 'carnet' ? cleanCarnet(x.carnet) : k === 'psrc' ? x.psrc || {} : nums(x[k]))); }
+    for (const srv of SERVERS) { const x = all[srv]; for (const k of SCOPED) if (!x) localStorage.removeItem(skey(k, srv)); else localStorage.setItem(skey(k, srv), JSON.stringify(k === 'carnet' ? cleanCarnet(x.carnet) : k === 'psrc' ? x.psrc || {} : k === 'res' ? cleanRes(x.res) : nums(x[k]))); }
     hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
     for (const [k, v] of Object.entries({ hist, stats, tries })) save(k, v); setServer(SERVERS.includes(d.server) ? d.server : server); view('dash'); say('Sauvegarde restaurée.');
   } catch { say('Ce fichier n\'est pas une sauvegarde de l\'Assistant FM.'); } finally { e.target.value = ''; }
@@ -128,13 +128,13 @@ $('dsrv').onclick = e => { if (e.target.dataset.all == null) return; allSrv = !!
 
 // ---------- Serveur ----------
 function setServer(s) {
-  server = s; save('server', s); prices = load('prices', {}); pdates = load('pdates', {}); psrc = load('psrc', {}); carnet = loadCarnet();
+  server = s; save('server', s); prices = load('prices', {}); pdates = load('pdates', {}); psrc = load('psrc', {}); carnet = loadCarnet(); res = cleanRes(load('res', {}));
   pcand = {}; plast = []; pseen = null; study = null; studies = {}; plan = null; $('srv').value = s;
 }
 $('srv').innerHTML = SERVERS.map(s => `<option>${esc(s)}</option>`).join(''); $('srv').value = server;
 $('srv').onchange = e => {
   if (S?.started) { e.target.value = server; return say(`Termine d'abord la FM en cours sur ${server} : ses prix de runes en dépendent.`); }
   const was = pricing; setServer(e.target.value); const v = document.body.dataset.view; view(v);
-  if (v === 'gate') openGate(); else if (v === 'etude') drawStudy(); else if (v === 'prix' && was) { pricing = true; drawPrices(); }
+  if (v === 'gate') openGate(); else if (v === 'etude') drawStudy(); else if (v === 'prix' && was) { pricing = true; drawPrices(); } else if (v === 'craft') { pricing = was; drawCraft(); }
   say(`Serveur ${server} : ses prix de runes et son carnet sont chargés.`);
 };

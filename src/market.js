@@ -15,7 +15,7 @@ const Market = (() => {
     for (const j of jet) if (!tpl.some(t => t.key === j.key)) special.push(`exo ${j.key} ${j.val}`);
     return { q: tot ? got / tot : 1, special };
   }
-  function assess({ name, tpl, offers: all = [], sales, prices = {} }) {
+  function assess({ craft = 0, name, tpl, offers: all = [], sales, prices = {} }) {
     // On FM un exemplaire à la fois : les lots ne servent de référence qu'à défaut d'offre à l'unité.
     const singles = all.filter(o => o.lot === 1), lots = all.filter(o => o.lot > 1), offers = singles.length ? singles : all;
     const todo = [], notes = [];
@@ -35,21 +35,22 @@ const Market = (() => {
     const plain = rated.filter(o => !o.special.length), good = plain.filter(o => o.q >= 0.85);
     if (!tpl.some(t => t.max > t.min)) return { ...base, level: 'no', title: 'Rien à améliorer', why: 'Toutes ses stats sont fixes : seul un over ou un exo changerait sa valeur.' };
     if (!good.length) return { ...base, level: 'wait', title: 'Aucun beau jet lu', why: 'Survole aussi les offres plus chères. S\'il n\'y a vraiment aucun beau jet en vente, le prix à viser est inconnu : teste avec un seul exemplaire.' };
-    const target = Math.min(...good.map(o => o.unit)), room = Math.floor(target * 0.98 - floor);
+    const target = Math.min(...good.map(o => o.unit)), make = craft > 0 && craft < floor, base0 = make ? craft : floor, room = Math.floor(target * 0.98 - base0);
+    if (craft > 0) notes.push(make ? `Le fabriquer revient à ${craft.toLocaleString('fr-FR')}, moins cher que l'acheter.` : `Le fabriquer coûterait ${craft.toLocaleString('fr-FR')} : mieux vaut l'acheter.`);
     if (target <= floor * 1.15) return { ...base, target, level: 'no', title: 'Ne le FM pas pour le jet', why: 'Un beau jet se vend presque au même prix que le moins cher. Tu paierais des runes pour rien. Seul un over ou un exo pourrait rapporter plus.' };
     const budget = Math.floor(room * 0.7);
     if (budget <= 0) return { ...base, target, level: 'no', title: 'À éviter', why: 'Après la taxe, il ne reste rien pour payer les runes.' };
     // Coût plancher : monter du jet de l'offre la moins chère à 85 %, si toutes les runes passaient.
     const buy = [...plain].sort((a, b) => a.unit - b.unit)[0]; let min = 0, missing = false;
     for (const t of tpl) {
-      const need = t.min + (t.max - t.min) * 0.85 - (buy.jet.find(j => j.key === t.key)?.val ?? 0); if (need <= 0) continue;
+      const need = t.min + (t.max - t.min) * 0.85 - (make ? (t.min + t.max) / 2 : buy.jet.find(j => j.key === t.key)?.val ?? 0); if (need <= 0) continue;
       const pp = STATS[t.key].runes.filter(([n]) => prices[n]).map(([n, a]) => prices[n] / a);
       if (pp.length) min += need * Math.min(...pp); else missing = true;
     }
     // Plus l'item est difficile, plus il faut de marge pour les échecs.
     const item = Engine.identify(tpl, name), diff = Engine.difficulty(tpl, item?.level); notes.push(`Difficulté ${diff.label.toLowerCase()} : ${diff.why.join(', ')}.`);
     const lo = 1.5 * (0.8 + diff.d * 0.6), hi = 4 * (0.7 + diff.d);
-    const out = { ...base, diff, target, budget, buy: buy.unit, minCost: missing ? null : Math.round(min) };
+    const out = { ...base, diff, target, budget, make, buy: base0, minCost: missing ? null : Math.round(min) };
     if (missing) return { ...out, level: 'maybe', title: 'Possible, à chiffrer', why: 'L\'écart de prix est là, mais il manque des prix de runes pour estimer le coût.' };
     if (min * lo > budget) return { ...out, level: 'no', title: 'Trop cher en runes', why: 'Même avec de la réussite, les runes mangeraient le bénéfice.' };
     if (min * hi > budget) return { ...out, level: 'maybe', title: 'Risqué', why: 'Rentable seulement si les runes passent bien.' };
@@ -64,15 +65,24 @@ const Market = (() => {
     runeIndex ||= Object.fromEntries(Object.values(STATS).flatMap(s => s.runes.map(([r]) => [plainName(r), r])));
     return runeIndex[plainName(n)] || null;
   }
+  // Tout nom connu de l'HDV (rune, ressource, équipement), malgré une petite erreur de lecture.
+  const plain = n => n.toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').normalize('NFD').replace(/[^a-z0-9]/g, '').replace(/l/g, 'i').replace(/0/g, 'o');
+  let names = null, keys = null; const memo = {};
+  function findName(t) {
+    if (!names) { names = {}; for (const n of [...RECETTES.ing, ...ITEMS.map(i => i[0]), ...Object.values(STATS).flatMap(s => s.runes.map(([r]) => r === 'Chasse' ? 'Rune de chasse' : 'Rune ' + r))]) names[plain(n)] ??= n; keys = Object.keys(names); }
+    const k = plain(t); if (names[k]) return names[k]; if (k in memo) return memo[k]; let hit = null;
+    if (/(\.\.|…)\s*$/.test(t) && k.length >= 12) { const c = keys.filter(x => x.startsWith(k)); hit = c.length === 1 ? names[c[0]] : null; }
+    else if (k.length >= 8) { const max = k.length >= 18 ? 2 : 1; let b = max + 1, n = 0; for (const x of keys) if (Math.abs(x.length - k.length) <= max) { const d = Reader.dist(k, x); if (d < b) { b = d; n = 1; hit = names[x]; } else if (d === b && b <= max) n++; } if (b > max || n > 1) hit = null; }
+    return memo[k] = hit;
+  }
   async function readList(src, at) {
     const { x, y, U, H } = at, k = 2.6 / U, top = y + 15 * U, h = Math.min(H - top, 628 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k;
     const names = await Reader.ocr(Reader.crop(src, x - 5 * U, top, 215 * U, h, k, true), 6), pr = await Reader.ocr(Reader.crop(src, x + 285 * U, top, 122 * U, h, k, true, true), 6, '0123456789 ');
     const out = [];
     for (const l of names.lines) {
-      const t = l.text.trim(); if (!/^rune\s/i.test(t) || /^rune de (?!chasse)/i.test(t)) continue;
-      const rune = findRune(t); if (!rune) continue;
+      const t = l.text.replace(/^[^A-Za-zÀ-ÿ"«]+/, '').trim(); if (t.length < 3 || /^rune de (?!chasse)/i.test(t)) continue;
       const p = pr.lines.find(p => mid(p) - mid(l) > 2 * U && mid(p) - mid(l) < 19 * U), price = p && digits(p.text);
-      if (price) out.push({ rune, price });
+      if (!price) continue; const name = findName(t); if (name) out.push({ name, rune: /^Rune /.test(name) ? findRune(name) : null, price });
     }
     return out;
   }
@@ -136,6 +146,6 @@ const Market = (() => {
     }
     return out;
   }
-  return { read, readList, findRune, assess, quality, same };
+  return { findName, read, readList, findRune, assess, quality, same };
 })();
 if (typeof module !== "undefined") module.exports = Market;

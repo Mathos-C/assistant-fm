@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmt = n => Math.round(n || 0).toLocaleString('fr-FR');
 // Prix des runes et carnet : un jeu de données par serveur. Le reste est commun.
-const SERVERS = ['Dakal', 'Draconiros', 'Brial', 'Hell Mina', 'Imagiro', 'Kourial', 'Mikhal', 'Ombre', 'Orukam', 'Rafal', 'Salar', 'Tal Kasha', 'Tylezia'], SCOPED = ['prices', 'pdates', 'psrc', 'carnet'];
+const SERVERS = ['Dakal', 'Draconiros', 'Brial', 'Hell Mina', 'Imagiro', 'Kourial', 'Mikhal', 'Ombre', 'Orukam', 'Rafal', 'Salar', 'Tal Kasha', 'Tylezia'], SCOPED = ['prices', 'pdates', 'psrc', 'carnet', 'res'];
 let server = 'Dakal';
 const skey = (k, srv = server) => 'fm.' + (SCOPED.includes(k) ? srv + '.' : '') + k;
 const load = (k, d, srv) => { try { return JSON.parse(localStorage.getItem(skey(k, srv))) ?? d; } catch { return d; } };
@@ -121,7 +121,7 @@ function played() {
 }
 const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / 0.98);
 function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
-const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs'];
+const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'craft'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
 let flowView = 'intro', path = 'fm';
 function view(v) {
@@ -132,8 +132,8 @@ function view(v) {
   const st = STEPS.slice(path === 'marche' ? 0 : 1), at = st.findIndex(s => s[0] === v);
   $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${t}</li>`).join('');
   $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
-  $('pip').hidden = !['live', 'etude', 'gate', 'prix'].includes(v) || !('documentPictureInPicture' in window);
-  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
+  $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'craft'].includes(v) || !('documentPictureInPicture' in window);
+  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'craft') drawCraft(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
   badge(); pipDraw();
 }
 document.addEventListener('click', e => { const t = e.target.closest?.('[data-tab]')?.dataset.tab; if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
@@ -141,7 +141,7 @@ $('goFm').onclick = () => { path = 'fm'; plan = null; view('scanv'); };
 $('back').onclick = () => { live = true; lastPrint = ''; view('live'); refresh(); };
 $('bnew').onclick = () => view('intro');
 // L'overlay montre toujours ce qui se passe : prix, étude ou FM.
-function pipDraw() { if (pip) pip.document.body.innerHTML = pricing ? priceCard() : studying ? studyCard() : S && advice ? cardHtml() : '<div class="adv"><p>En attente.</p></div>'; }
+function pipDraw() { if (pip) pip.document.body.innerHTML = pricing ? ($('craft').hidden ? priceCard() : craftCard()) : studying ? studyCard() : S && advice ? cardHtml() : '<div class="adv"><p>En attente.</p></div>'; }
 function cardHtml() {
   const a = advice, lim = S.budget, pct = lim ? Math.min(100, S.spent / lim * 100) : 0;
   const foot = `<div class="foot"><div><span>Dépensé</span><b>${fmt(S.spent)}</b></div><div><span>Limite</span><b>${lim ? fmt(lim) : 'aucune'}</b></div><div><span>Reliquat</span><b>${String(S.reliquat).replace('.', ',')}</b></div></div>${lim ? `<div class="meter"><i style="width:${pct}%"></i></div>` : ''}`;
@@ -223,7 +223,7 @@ $('market').onchange = e => { S.resale = +e.target.value || 0; const o = S.other
 $('fix').onchange = e => { S.spent = +e.target.value || 0; refresh(); };
 $('pip').onclick = async () => {
   // Ouvrir l'overlay depuis la base de prix lance aussi la lecture.
-  if (!$('prix').hidden && !pricing && video) $('pscan').click();
+  if (!pricing && video) { if (!$('prix').hidden) $('pscan').click(); if (!$('craft').hidden) $('cfscan').click(); }
   if (pip) return pip.focus();
   pip = await documentPictureInPicture.requestWindow({ width: 380, height: 330 });
   pip.document.addEventListener('click', act); pip.document.head.append($('css').cloneNode(true)); pip.document.body.className = 'pip'; pip.addEventListener('pagehide', () => { pip = null; }); pipDraw();
@@ -234,7 +234,7 @@ $('hdv').onclick = () => { path = 'marche'; live = false; view('etude'); say('É
 $('mquit').onclick = () => view('intro');
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
 $('muse').onclick = () => {
-  const a = Market.assess({ ...study, prices }); plan = { cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0 };
+  const a = assessStudy(); plan = { cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0 };
   view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} ». Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
 };
 function getStudy(name) {
@@ -264,16 +264,17 @@ function absorb(r) {
   if (r.sales && (!r.salesName || Market.same(r.salesName, s.name))) { s.sales = r.sales; if (r.day) s.days[r.day.date] = r.day; }
   return true;
 }
+const assessStudy = () => Market.assess({ ...(study || {}), prices, craft: study ? doneCost(canon(study.name)) : 0 });
 const k0 = n => n == null ? '—' : fmt(n);
 function studyCard() {
-  const a = Market.assess({ ...(study || {}), prices });
+  const a = assessStudy();
   const n = study ? study.offers.filter(o => o.jet).length : 0;
   return `<div class="adv ${a.level}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
-  <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>Médian vendu</span><b>${k0(study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
+  <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>${a.make ? 'À fabriquer' : 'Médian vendu'}</span><b>${k0(a.make ? a.buy : study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
   ${a.target ? `<div class="foot"><div><span>Beau jet dès</span><b>${fmt(a.target)}</b></div><div><span>Runes maximum</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Runes sans échec</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${nextUp() ? `<p><b>${a.level === 'wait' && study ? 'Ensuite' : 'À relever'} :</b> ${esc(nextUp().name)}</p>` : ''}</div>`;
 }
 function drawStudy() {
-  const a = Market.assess({ ...(study || {}), prices }), h = studyCard();
+  const a = assessStudy(), h = studyCard();
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
   $('mname').textContent = study?.name || 'Aucun item lu'; $('muse').disabled = !study?.offers.length;
