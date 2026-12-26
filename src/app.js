@@ -4,6 +4,7 @@ const ocrOptions = () => ({
   lang: 'fra', langPath: 'http://inclus', corePath: 'inclus.js', workerBlobURL: false, cacheMethod: 'none',
   workerPath: URL.createObjectURL(new Blob([bytes(OCR_FILES.core), `\n;self.TesseractCore=TesseractCore;const FRA="${OCR_FILES.fra}";self.fetch=async()=>new Response(Uint8Array.from(atob(FRA),c=>c.charCodeAt(0)));\n`, bytes(OCR_FILES.worker)], { type: 'text/javascript' })),
 });
+const TAX = Engine.TAX;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmt = n => Math.round(n || 0).toLocaleString('fr-FR');
@@ -108,7 +109,7 @@ $('setup').addEventListener('change', e => {
 });
 $('start').onclick = () => { S.notes = []; $('serr').textContent = ''; if (toUpdate().length) openGate(); else { startFm(); say('Prix des runes à jour. Pose la rune conseillée, l\'appli lit le résultat.'); } };
 function startFm() {
-  view('live'); live = S.started = true; S.t0 ||= Date.now(); lastPrint = ''; cand = null;
+  view('live'); live = S.started = true; lastPrint = ''; cand = null;
   refresh(); say('Suivi en cours : pose la rune conseillée, l\'appli lit le résultat.');
 }
 $('edit').onclick = () => { live = false; showSetup(); };
@@ -126,9 +127,9 @@ function played() {
   if (S.other) for (const k of Object.keys(STATS)) { const r = Engine.runesOf(k).find(r => r.name === S.other); if (r) return r; }
   return advice?.kind === 'rune' ? advice.rune : null;
 }
-const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / 0.98);
+const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / TAX);
 function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
-const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'banque', 'suivi'];
+const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'notebook', 'majs', 'banque', 'suivi'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
 // Réaction de la rune et du verdict : jouée une seule fois, juste après l'événement.
 let fx = '', fxAt = 0, vtitle = '', vAt = 0; const lastW = {};
@@ -158,7 +159,7 @@ function view(v) {
   if (!popping && history.state?.v !== v) try { history[history.state ? 'pushState' : 'replaceState']({ v }, ''); } catch { /* sans historique */ }
   if (v === 'intro') drawHome();
   $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'banque'].includes(v) || !('documentPictureInPicture' in window);
-  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'suivi') drawSuivi(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
+  if (v === 'prix') drawBank(); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'notebook') drawCarnet(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'suivi') drawSuivi(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
   badge(); pipDraw();
 }
 document.addEventListener('click', e => { const g = e.target.closest?.('[data-top]')?.dataset.top, t = g ? $(g).dataset.last || $(g).firstElementChild.dataset.tab : e.target.closest?.('[data-tab]')?.dataset.tab; if (t === 'flow' && flowView === 'intro') return $('goFm').click(); if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
@@ -191,7 +192,7 @@ function draw() {
   const h = cardHtml(); $('adv').innerHTML = h; pipDraw();
   $('iname').textContent = S.name || 'Item'; $('state').innerHTML = S.lines.map(bar).join('');
   $('fix').value = S.spent; $('market').value = S.resale || '';
-  const m = S.resale ? S.resale * 0.98 - invested() : null;
+  const m = S.resale ? S.resale * TAX - invested() : null;
   $('profit').innerHTML = `<div><span>Investi</span><b>${fmt(invested())}</b></div><div><span>Vendre au moins</span><b>${fmt(breakEven())}</b></div><div><span>Bénéfice prévu</span><b class="${m == null ? '' : m >= 0 ? 'pos' : 'neg'}">${m == null ? '—' : fmt(m)}</b></div>`;
   const ev = estimate(S.name, S.lines); $('now').innerHTML = ev.quick ? `Valeur estimée maintenant : <b>${fmt(ev.quick)}</b>${ev.slow > ev.quick ? ` à <b>${fmt(ev.slow)}</b>` : ''} <span class="mut">(${esc(ev.group)}, fiabilité ${ev.trust.toLowerCase()})</span>` : '';
   $('journal').innerHTML = S.journal.slice(-60).reverse().map(j => `<div class="jr"><span class="dot ${TYPES[j.type][1]}">${TYPES[j.type][0]}</span><span>${esc(j.txt)}</span></div>`).join('') || '<span class="mut">Les résultats apparaîtront ici.</span>';
@@ -273,7 +274,7 @@ $('muse').onclick = () => {
 function goodJet(tip, tpl) { return tpl?.length ? tpl.filter(t => tip.stats.some(s => s.key === t.key)).length >= Math.max(1, tpl.length - (tip.bad.length ? 0 : 2)) : !tip.bad.length; }
 function getStudy(name) {
   let s = Object.values(studies).find(s => Market.same(s.name, name));
-  if (!s) { const it = itemIndex[flatN(name)]; s = { id: name, name, tpl: it ? it[2].map(([k, min, max]) => ({ key: statKeys[k], min, max })) : null, offers: [], jets: [], sales: null, days: {} }; studies[name] = s; }
+  if (!s) { const it = itemIndex[flatN(name)]; s = { id: name, name, tpl: it ? it[2].map(([k, min, max]) => ({ key: statKeys[k], min, max })) : null, offers: [], sales: null, days: {} }; studies[name] = s; }
   return s;
 }
 function absorb(r) {
@@ -300,14 +301,14 @@ function absorb(r) {
   if (r.sales && (!r.salesName || Market.same(r.salesName, s.name))) { s.sales = r.sales; if (r.day) s.days[r.day.date] = r.day; }
   return true;
 }
-const assessStudy = () => Market.assess({ ...(study || {}), prices, rules: regles, craft: study ? doneCost(canon(study.name)) : 0 });
+const assessStudy = () => Market.assess({ ...(study || {}), prices, rules: regles });
 const k0 = n => n == null ? '—' : fmt(n);
 function studyCard() {
   const a = assessStudy();
   const n = study ? study.offers.filter(o => o.jet).length : 0;
   if (a.title !== vtitle) { vtitle = a.title; vAt = Date.now(); }
   return `<div class="adv ${a.level} ${Date.now() - vAt < 600 ? 'pop' : ''}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
-  <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>${a.make ? 'À fabriquer' : 'Médian vendu'}</span><b>${k0(a.make ? a.buy : study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
+  <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>Médian vendu</span><b>${k0(study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
   ${a.target ? `<div class="foot"><div><span>${a.strat ? 'Affiché dès' : 'Beau jet dès'}</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${touring && nextUp() ? `<p class="mut">Prochain item de ton carnet à étudier : <b>${esc(nextUp().name)}</b></p>` : ''}</div>`;
 }
 let mfilter = '';
@@ -320,7 +321,7 @@ function drawStudy() {
   const a = assessStudy(), h = studyCard();
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
-  $('mhelp').hidden = !a.target || !a.budget; if (a.target && a.budget) { const left = Math.floor(a.target * 0.98 - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : ${a.strat ? `le prix des runes pour ajouter « ${esc(a.strat.name)} », si aucune ne ratait` : 'le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait'}. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
+  $('mhelp').hidden = !a.target || !a.budget; if (a.target && a.budget) { const left = Math.floor(a.target * TAX - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : ${a.strat ? `le prix des runes pour ajouter « ${esc(a.strat.name)} », si aucune ne ratait` : 'le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait'}. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
   const low = study?.offers.length && study.offers.filter(o => !a.suspects?.has(o)).reduce((x, y) => y.unit < x.unit ? y : x, { unit: 1e15 }), am = low?.t ? Math.floor((Date.now() - low.t) / 6e4) : 0;
   if (am >= 10) $('mtodo').innerHTML += `<p class="warn">La moins chère n'a pas été revue depuis ${am} minutes : rouvre l'item pour vérifier qu'elle est toujours en vente.</p>`;
   const us = study && usual('item', canon(study.name), 'f'); if (us && us.t !== 'Habituel') $('mtodo').innerHTML += `<p class="warn">La moins chère est ${Math.abs(Math.round(us.r * 100))} % ${us.r < 0 ? 'sous' : 'au-dessus de'} ton prix habituel (${fmt(us.med)}), d'après ton suivi.</p>`;

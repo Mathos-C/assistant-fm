@@ -19,7 +19,7 @@ function costly() {
   return costlySet = new Set(v.length < 15 ? COSTLY0 : v.filter(x => x[1] >= v[v.length >> 1][1] * 1.5).map(x => x[0]));
 }
 function breakable(x) {
-  if (popular(x.name) || !(x.sale || recipe(x.name))) return null; const C = costly(), L = prom(x).filter(l => !['PA', 'PM'].includes(l.key)).map(l => [l.key, 3 * l.val * Engine.W(l.key) * x.level / 200 + 1]), all = L.reduce((s, l) => s + l[1], 0), top = L.filter(l => C.has(l[0])), t = top.reduce((s, l) => s + l[1], 0);
+  if (popular(x.name) || !(x.sale || craftable.has(x.name))) return null; const C = costly(), L = prom(x).filter(l => !['PA', 'PM'].includes(l.key)).map(l => [l.key, 3 * l.val * Engine.W(l.key) * x.level / 200 + 1]), all = L.reduce((s, l) => s + l[1], 0), top = L.filter(l => C.has(l[0])), t = top.reduce((s, l) => s + l[1], 0);
   return all >= 60 && t / all >= 0.35 ? top.sort((a, b) => b[1] - a[1]).map(l => l[0]) : null;
 }
 function statut(name) {

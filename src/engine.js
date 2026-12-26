@@ -2,7 +2,7 @@
 // Règles : tuto de Kekax ; poids : DofusDB. Les « chances » sont des estimations.
 if (typeof module !== 'undefined') { globalThis.STATS = require('./data.js').STATS; globalThis.ITEMS = require('./items.js').ITEMS; }
 const Engine = (() => {
-  const EPS = 0.05, HEAVY = 30;
+  const EPS = 0.05, HEAVY = 30, TAX = 0.98; // taxe de l'HDV estimée à 2 %
   // Seuils (en poids de ligne) où l'on passe aux runes Pa puis Ra ; réglés avec test/duel.js.
   const tune = { vita: [16, 40], autre: [25, 50] };
   const r1 = x => Math.round(x * 100) / 100;
@@ -134,7 +134,7 @@ const Engine = (() => {
     const price = r => +(s.prices || {})[r.name] || 0;
     const stop = (title, why, kind = 'stop') => ({ kind, title, why, warn });
     const invested = (s.cost || 0) + (s.spent || 0);
-    if (s.resale && invested > s.resale * 0.98) warn.push('Tu as déjà investi plus que le prix du marché : à la revente, continuer creuse la perte.');
+    if (s.resale && invested > s.resale * TAX) warn.push('Tu as déjà investi plus que le prix du marché : à la revente, continuer creuse la perte.');
 
     const diff = difficulty(L, s.level);
     if (diff.label === 'Difficile' && s.goal !== 'revente' && !L.some(l => l.role === 'sacrifier')) warn.push('Item difficile et aucune stat à sacrifier : le maximum partout est presque impossible. Sacrifie les stats les moins utiles.');
@@ -216,6 +216,6 @@ const Engine = (() => {
     }
     return stop('Objectif atteint : arrête-toi là 🎉', 'Chaque rune de plus risque de casser ce que tu viens de réussir.', 'done');
   }
-  return { identify, difficulty, goalDifficulty, tune, next, explain, countRunes, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
+  return { TAX, identify, difficulty, goalDifficulty, tune, next, explain, countRunes, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

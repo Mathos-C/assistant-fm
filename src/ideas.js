@@ -1,9 +1,9 @@
 // ---------- Idées d'items : sélection meta + carnet de prix ----------
-const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name && !/^niv\b/i.test(c.name)).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), margin: c.margin == null ? null : num(c.margin), strat: String(c.strat || ''), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
+const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name && !/^niv\b/i.test(c.name)).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), margin: c.margin == null ? null : num(c.margin), strat: String(c.strat || '') }]));
 // Les items suivis sont les mêmes partout ; seuls leurs prix dépendent du serveur.
 function loadCarnet() {
   const mine = cleanCarnet(load('carnet', {}));
-  for (const s of SERVERS) if (s !== server) for (const c of Object.values(cleanCarnet(load('carnet', {}, s)))) mine[c.name] ||= { name: c.name, lvl: c.lvl, added: c.added, t: 0, hist: [] };
+  for (const s of SERVERS) if (s !== server) for (const c of Object.values(cleanCarnet(load('carnet', {}, s)))) mine[c.name] ||= { name: c.name, lvl: c.lvl, added: c.added, t: 0 };
   return mine;
 }
 function unfollow(name) { for (const s of SERVERS) { const c = load('carnet', null, s); if (c?.[name]) { delete c[name]; localStorage.setItem(skey('carnet', s), JSON.stringify(c)); } } delete carnet[name]; save('carnet', carnet); }
@@ -37,7 +37,7 @@ const seen = c => c.t > 0, stale = c => !seen(c) || Date.now() - c.t > 3 * DAY, 
 const stRank = c => { const k = statut(c.name)?.k, i = ST_ORDER.indexOf(k); return i < 0 ? 98 : i; };
 const ranked = () => { const R = new Map(Object.values(carnet).map(c => [c, stRank(c)])); return [...R.keys()].sort((a, b) => R.get(a) - R.get(b) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name)); };
 const toSurvey = () => Object.values(carnet).filter(stale).sort((a, b) => (a.t || 0) - (b.t || 0) || a.added - b.added);
-function follow(name) { const p = potential(name), n = p?.name || name; if (!carnet[n]) carnet[n] = { name: n, lvl: p?.level || 0, added: Date.now(), t: 0, hist: [] }; save('carnet', carnet); }
+function follow(name) { const p = potential(name), n = p?.name || name; if (!carnet[n]) carnet[n] = { name: n, lvl: p?.level || 0, added: Date.now(), t: 0 }; save('carnet', carnet); }
 // Nom exact malgré une petite erreur de lecture.
 const canon = n => itemIndex[flatN(n)]?.[0] || ITEMS.find(i => Market.same(i[0], n))?.[0] || n;
 // Chaque étude de l'HDV met le carnet à jour toute seule.
@@ -45,12 +45,11 @@ function noteStudy() {
   if (!study || (!study.offers.length && !study.sales)) return;
   const a = assessStudy(), n = canon(study.name); follow(n); const c = carnet[n];
   Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0, margin: a.margin ?? null, strat: a.strat?.name || '' });
-  const day = new Date().toISOString().slice(0, 10), last = c.hist.at(-1); if (last?.[0] === day) c.hist.pop(); c.hist = [...c.hist, [day, Math.round(c.floor), c.median]].slice(-60);
   save('carnet', carnet); keepMarket(n); note('item', n, { f: a.floor, m: study.sales?.median, v: a.perDay, t: a.target }); noteDays(n, study.days);
 }
 const nextUp = () => toSurvey().find(c => !study || !Market.same(c.name, study.name));
 const pill = c => stPill(statut(c.name));
-const followBtn = n => carnet[n] ? '<span class="mut">Dans ton carnet</span>' : `<button data-fol="${esc(n)}">Suivre</button>`;
+const followBtn = n => carnet[n] ? '<button class="link" data-tab="notebook">Dans ton carnet</button>' : `<button data-fol="${esc(n)}">Suivre</button>`;
 function drawIdeas() {
   tranche = Math.max(0, Math.min(META.tranches.length - 1, tranche | 0)); const t = META.tranches[tranche], list = filtered(tranche), sel = list.slice(0, F.n);
   $('tranches').innerHTML = META.tranches.map((x, i) => `<button data-tr="${i}" aria-pressed="${i === tranche}">${x.min === x.max ? x.min : `${x.min} à ${x.max}`}</button>`).join('');
@@ -60,17 +59,20 @@ function drawIdeas() {
   $('meta').innerHTML = sel.map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span>${x.guide.length ? `<br><span class="src2">Aussi cité par Guidactik (${esc([...new Set(x.guide.map(g => g[2]))].join(', '))})</span>` : ''}${x.mine.length ? `<br><span class="src2">Aussi cité par ${esc([...new Set(x.mine)].join(', '))}</span>` : ''}${x.patch ? '<br><span class="src2 o">Change dans la bêta</span>' : ''}</td><td>${x.share ? `<div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.max(1, Math.round(x.share * 100))} %` : '<span class="mut">—</span>'}</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${stPill(statut(x.name))}</td><td>${followBtn(x.name)}</td></tr>`).join('') || '<tr><td>Aucun item pour ces filtres.</td></tr>';
   $('more').hidden = list.length <= F.n; $('more').textContent = `Afficher plus (${list.length - sel.length} restants)`; $('folall').textContent = `Suivre les ${Math.min(10, sel.length)} premiers`; $('folall').disabled = !sel.length;
   drawSources();
+}
+function drawCarnet() {
   const all = ranked(), need = toSurvey();
-  $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
+  $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items depuis « Idées d\'items », ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
   $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
   const d = e.target.dataset;
-  if (d.tr != null) { F.n = 25; tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) unfollow(d.unf); else return;
+  if (d.tr != null) { F.n = 25; tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else return;
   drawIdeas();
 });
+$('notebook').addEventListener('click', e => { const n = e.target.dataset.unf; if (n) { unfollow(n); drawCarnet(); } });
 $('folall').onclick = () => { filtered(tranche).slice(0, 10).forEach(x => follow(x.name)); drawIdeas(); };
 $('more').onclick = () => { F.n += 50; drawIdeas(); };
 for (const [id, k] of [['fq', 'q'], ['ftype', 'type'], ['fdiff', 'diff'], ['fsrc', 'src'], ['fkind', 'kind']]) $(id).addEventListener(k === 'q' ? 'input' : 'change', e => { F[k] = e.target.value; F.n = 25; drawIdeas(); });

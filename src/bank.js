@@ -64,7 +64,7 @@ async function priceTick() {
 setInterval(priceTick, 200);
 
 // ---------- Historique et tableau de bord ----------
-const TAX = 0.98, gkey = g => GOALS[g] ? g : Object.keys(GOALS).find(k => String(g).includes(GOALS[k][0])) || 'revente';
+const gkey = g => GOALS[g] ? g : Object.keys(GOALS).find(k => String(g).includes(GOALS[k][0])) || 'revente';
 const num = v => Number.isFinite(+v) ? +v : 0;
 const clean = h => ({ id: String(h.id || Math.random().toString(36).slice(2)), name: String(h.name || 'Item'), srv: SERVERS.includes(h.srv) ? h.srv : 'Dakal', goal: gkey(h.goal), cost: num(h.cost), spent: num(h.spent), sold: num(h.sold), status: ['vente', 'vendu', 'garde'].includes(h.status) ? h.status : h.sold ? 'vendu' : 'vente', date: num(h.date), soldAt: num(h.soldAt || (h.sold ? h.date : 0)), count: h.count && typeof h.count === 'object' ? h.count : {}, jet: Array.isArray(h.jet) ? h.jet.filter(l => l && STATS[l.key]).map(l => ({ key: l.key, val: num(l.val), min: num(l.min), max: num(l.max) })) : [] });
 hist = hist.map(clean); save('hist', hist);
@@ -75,7 +75,7 @@ function record() {
 }
 var last = null; // item du dernier bilan
 $('end').onclick = () => {
-  const lines = S.lines, h = last = record(), n = Object.values(h.count).reduce((a, b) => a + b, 0);
+  const h = last = record(), n = Object.values(h.count).reduce((a, b) => a + b, 0);
   view('bilan'); $('bname').textContent = h.name; $('bstat').value = 'vente'; $('bsold').value = '';
   $('bnums').innerHTML = `<div><span>Investi</span><b>${fmt(inv(h))}</b></div><div><span>Vendre au moins</span><b>${fmt(Math.ceil(inv(h) / TAX))}</b></div><div><span>Runes posées</span><b>${n}</b></div>`; drawBilan(); say('Item enregistré dans ton historique.');
 };
