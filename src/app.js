@@ -239,7 +239,8 @@ $('pip').onclick = async () => {
 };
 
 // ---------- Étude de marché ----------
-$('hdv').onclick = () => { path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
+let touring = false; // vrai seulement pendant la tournée du carnet
+$('hdv').onclick = () => { touring = false; path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
 $('mquit').onclick = () => view('intro');
 $('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
@@ -281,12 +282,13 @@ function studyCard() {
   const n = study ? study.offers.filter(o => o.jet).length : 0;
   return `<div class="adv ${a.level}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
   <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>${a.make ? 'À fabriquer' : 'Médian vendu'}</span><b>${k0(a.make ? a.buy : study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
-  ${a.target ? `<div class="foot"><div><span>Beau jet dès</span><b>${fmt(a.target)}</b></div><div><span>Runes maximum</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Runes sans échec</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${nextUp() ? `<p><b>${a.level === 'wait' && study ? 'Ensuite' : 'À relever'} :</b> ${esc(nextUp().name)}</p>` : ''}</div>`;
+  ${a.target ? `<div class="foot"><div><span>Beau jet dès</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${touring && nextUp() ? `<p class="mut">Prochain item de ton carnet à étudier : <b>${esc(nextUp().name)}</b></p>` : ''}</div>`;
 }
 function drawStudy() {
   const a = assessStudy(), h = studyCard();
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
+  $('mhelp').hidden = !a.target; if (a.target) { const left = Math.floor(a.target * 0.98 - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
   $('mname').textContent = study?.name || 'Aucun item lu'; if (document.activeElement !== $('mfix')) $('mfix').value = ''; $('muse').disabled = !study?.offers.length;
   $('moffers').innerHTML = (study?.offers || []).map(o => { const q = o.jet && study.tpl ? Market.quality(o.jet, study.tpl) : null; return `<tr><td><b>${fmt(o.unit)}</b></td><td>${o.lot}</td><td>${o.jet ? `${q ? `<b>${Math.round(q.q * 100)} %</b> ` : ''}<span class="mut">${esc(o.jet.map(j => j.val + ' ' + j.key).join(', '))}${q?.special.length ? ' · ' + esc(q.special.join(', ')) : ''}</span>` : '<span class="mut">à survoler</span>'}</td></tr>`; }).join('');
   const days = Object.values(study?.days || {}).sort((a, b) => a.date.slice(3).localeCompare(b.date.slice(3)) || a.date.localeCompare(b.date)); $('mdaysc').hidden = !days.length;

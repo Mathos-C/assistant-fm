@@ -75,7 +75,7 @@ $('folall').onclick = () => { filtered(tranche).slice(0, 10).forEach(x => follow
 $('more').onclick = () => { F.n += 50; drawIdeas(); };
 for (const [id, k] of [['fq', 'q'], ['ftype', 'type'], ['fdiff', 'diff'], ['fsrc', 'src'], ['fkind', 'kind']]) $(id).addEventListener(k === 'q' ? 'input' : 'change', e => { F[k] = e.target.value; F.n = 25; drawIdeas(); });
 $('fsrc').innerHTML = Object.entries(SRC).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('');
-$('survey').onclick = () => { study = null; $('hdv').click(); };
+$('survey').onclick = () => { study = null; $('hdv').click(); touring = true; drawStudy(); };
 function drawTips() {
   const best = ranked().filter(c => ['yes', 'maybe'].includes(c.level) && c.budget > 0).slice(0, 3);
   $('tips').innerHTML = best.map(c => `<div class="jr"><span><b>${esc(c.name)}</b> <span class="mut">relevé ${ago(c.t)}</span></span><span style="margin-left:auto">${pill(c)} achat ${fmt(c.floor)}, beau jet ${fmt(c.target)}</span></div>`).join('') || '<p class="mut">Relève les prix de quelques items pour voir ici les plus prometteurs.</p>';
