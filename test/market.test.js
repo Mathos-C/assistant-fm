@@ -59,3 +59,12 @@ t('prix conseillé : jet normal, meilleur que tout, arme de chasse, version abse
   const ov = E1(J(45, 260)); A.equal(ov.trust, 'Faible'); A.equal(ov.quick, 20000); A.match(ov.why, /minimum/);
   A.ok(!M.estimate({ jet: J(40, 120), tpl: big, offers: [] }).quick);
 });
+t('offres vendues retirées, sans toucher à ce qui n\'est pas visible', () => {
+  const o1 = (price, jet) => ({ lot: 1, price, unit: price, jet }), w = (ps, y0 = 20) => ps.map((price, i) => ({ lot: 1, price, y: y0 + i * 41 })), P = l => l.map(o => o.price), list = [o1(100, 1), o1(200), o1(300, 1), o1(300), o1(400), o1(500)];
+  A.deepEqual(P(M.prune(list, w([200, 300, 300, 400]), false)), [100, 200, 300, 300, 400, 500]); // défilement : la première reste
+  A.deepEqual(P(M.prune(list, w([200, 300, 300, 400]), true)), [200, 300, 300, 400, 500]); // liste rouverte : elle est vendue
+  const d = M.prune(list, w([100, 200, 300, 400]), false); A.deepEqual(P(d), [100, 200, 300, 400, 500]); A.equal(d[2].jet, 1); // une des deux à 300 vendue, le jet lu est gardé
+  const trou = w([100, 200, 400, 500]); trou[2].y += 41; trou[3].y += 41; A.equal(M.prune(list, trou, true).length, 6); // ligne illisible : on ne retire rien
+  A.equal(M.prune(list, w([200, 300, 300], 65), true).length, 6); // première ligne illisible
+  A.equal(M.prune(list, [{ lot: 1, price: 200 }, { lot: 1, price: 300 }, { lot: 1, price: 400 }], true).length, 6);
+});

@@ -22,4 +22,11 @@ $('intro').addEventListener('click', e => { const n = e.target.closest('[data-le
 // Animations : visibles par défaut, à couper d'un clic.
 function setAnim(on) { document.body.classList.toggle('calm', !on); if (pip) pip.document.body.classList.toggle('calm', !on); $('anim').textContent = on ? 'Couper les animations' : 'Activer les animations'; $('anim').setAttribute('aria-pressed', on); }
 $('anim').onclick = () => { const on = document.body.classList.contains('calm'); save('anim', on); setAnim(on); };
-setAnim(load('anim', true)); view('intro');
+setAnim(load('anim', true));
+{ // Reprend la FM interrompue par un rechargement ou une fermeture.
+  const f = load('encours'); if (f?.S?.started && Array.isArray(f.S.lines) && f.S.lines.length && f.S.lines.every(l => STATS[l.key]) && SERVERS.includes(f.server)) {
+    if (f.server !== server) setServer(f.server); S = { ...f.S, journal: f.S.journal || [], count: f.S.count || {} }; path = f.path === 'marche' ? 'marche' : 'fm'; flowView = 'live'; for (const v of ['scanv', 'setup', 'live']) reached.add(v);
+    pause = 'Partage l\'écran du jeu pour reprendre le suivi.'; refresh(); say(`FM de « ${S.name || 'ton item'} » retrouvée : partage l'écran, puis clique sur « Reprendre la FM ».`);
+  }
+}
+view('intro');

@@ -76,3 +76,20 @@ t('la difficulté suit l\'objectif', () => {
   A.equal(ex('PA').label, 'Loterie'); A.equal(ex('Portée').label, 'Loterie'); A.ok(ex('% Résistance Feu', 3).d > ex('% Résistance Feu').d); A.ok(ex('Arme de chasse').d > g({ goal: 'beau' }).d); A.ok(ov(150).d > ov(75).d); A.ok(g({ goal: 'revente' }).d < g({ goal: 'beau' }).d);
   A.ok(E.goalDifficulty({ lines: lines.map((l, i) => i > 1 ? { ...l, role: 'sacrifier' } : l), level: 60, goal: 'over', over: { key: 'Vitalité', target: 150 } }).d < ov(150).d);
 });
+t('Vitalité qui perd un point de trop : la rune est quand même reconnue', () => {
+  const B = L(50, 17, 8, 8, 8), P = E.runesOf('Puissance')[0];
+  let e = E.explain(B, L(39, 18, 8, 8, 8), 0, 0, P); A.equal(e.type, 'SN'); A.equal(e.rune.name, 'Pui');
+  e = E.explain(B, L(39, 17, 8, 8, 8), 0, 0, P); A.equal(e.type, 'EC'); A.equal(e.rune.name, 'Pui');
+  A.equal(E.explain(B, L(37, 18, 8, 8, 8), 0, 0, P).rune, null); // trois de trop : on n'invente pas
+});
+t('plusieurs runes entre deux lectures : nombre minimum', () => {
+  const B = L(50, 16, 8, 8, 8), P = E.runesOf('Puissance')[0], n = (after, exp = P) => E.countRunes(E.explain(B, after, 0, 0, exp), exp);
+  A.equal(n(L(50, 18, 8, 8, 8)), 2); A.equal(n(L(30, 18, 8, 8, 8)), 2); A.equal(n(L(29, 18, 8, 8, 8)), 2); A.equal(n(L(30, 16, 8, 8, 8)), 2);
+  A.equal(n(L(50, 16, 10, 8, 8)), 0); A.equal(n(L(50, 18, 9, 8, 8)), 0); A.equal(n(L(33, 16, 8, 8, 8)), 0); // autre stat, deux stats, poids sans rapport
+});
+t('exo tombé : on remonte d\'abord l\'item', () => {
+  const ex = { key: 'PA', val: 0, min: 0, max: 0, target: 1, role: 'garder' }, mk = (v, goal, x) => E.next({ lines: [...E.defaults(L(v, 20, 10, 10, 10), 'beau'), ex], level: 60, goal, reliquat: 0, prices: {}, style: 'prudent', ...x });
+  A.equal(mk(30, 'exo', { exo: { key: 'PA', target: 1 } }).line, 'Vitalité'); A.equal(mk(50, 'exo', { exo: { key: 'PA', target: 1 } }).line, 'PA');
+  const b = mk(50, 'beau'); A.equal(b.kind, 'done'); A.match(b.warn.join(), /exo PA est tombé/);
+  const nat = E.next({ lines: [...E.defaults(L(30, 20, 10, 10, 10), 'beau'), { key: 'PA', val: 0, min: 1, max: 1, target: 1, role: 'garder' }], level: 60, goal: 'beau', reliquat: 0, prices: {}, style: 'prudent' }); A.equal(nat.line, 'PA'); // PA naturel : inchangé
+});

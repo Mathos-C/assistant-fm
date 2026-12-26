@@ -31,8 +31,8 @@ $('cap').onclick = async () => {
     video?.srcObject?.getTracks().forEach(t => t.stop());
     video = document.createElement('video'); video.muted = true; video.srcObject = st; await video.play();
     anchor = null; $('scan').disabled = true; say('Écran partagé. Chargement de la lecture…');
-    st.getVideoTracks()[0].onended = () => { video = null; $('scan').disabled = true; say('Partage arrêté : clique sur « Partager l\'écran du jeu » pour reprendre.'); };
-    await Reader.init(ocrOptions()); $('scan').disabled = false; say('Écran partagé, lecture prête.');
+    st.getVideoTracks()[0].onended = () => { video = null; if (S?.started) setPause('Le partage d\'écran est arrêté.', true); $('scan').disabled = true; say('Partage arrêté : clique sur « Partager l\'écran du jeu » pour reprendre.'); };
+    await Reader.init(ocrOptions()); $('scan').disabled = false; setPause(''); say('Écran partagé, lecture prête.');
   } catch (e) { say(e.name === 'NotAllowedError' ? 'Partage refusé ou annulé.' : 'Partage impossible : ' + e.message); }
 };
 function frame() {
@@ -53,8 +53,10 @@ $('scan').onclick = async () => {
     const r = await look();
     if (!r.ok) return say(`Lecture impossible (${r.reason}). Vérifie que la fenêtre est visible en entier et que rien ne la recouvre.`);
     const raw = r.lines.map(l => ({ ...l, min: l.min ?? 0, max: l.max ?? 0 })), known = Engine.identify(raw, r.name);
+    // Le prix et l'objectif notés pendant l'étude ne valent que pour l'item étudié.
+    let other = ''; if (plan?.name) { const T = tplOf(plan.name), full = T.length && T.every(t => raw.some(l => l.key === t.key && l.max === t.max)); if (!full && canon(r.name || known?.name || '') !== plan.name) { other = plan.name; plan = null; } if (plan) delete plan.name; }
     S = { name: r.name || known?.name || '', level: known?.level || 0, goal: 'revente', reliquat: r.reliquat ?? 0, lines: Engine.defaults(raw, plan?.goal || 'revente', known?.level), spent: 0, journal: [], count: {}, style: 'prudent', resale: lastSale(r.name || known?.name), ...(plan || {}) }; plan = null;
-    S.notes = [...(r.reliquat == null ? ['Reliquat non lu : saisis-le.'] : []), ...r.lines.filter(l => l.max == null).map(l => `${l.key} : max non lu. Laisse 0 si c'est un exo, sinon corrige.`), ...r.unknown.map(u => `Ligne non reconnue : « ${u} »`)];
+    S.notes = [...(other ? [`Ce n'est pas « ${other} » : je n'ai pas repris le prix et l'objectif notés pour lui.`] : []), ...(r.reliquat == null ? ['Reliquat non lu : saisis-le.'] : []), ...r.lines.filter(l => l.max == null).map(l => `${l.key} : max non lu. Laisse 0 si c'est un exo, sinon corrige.`), ...r.unknown.map(u => `Ligne non reconnue : « ${u} »`)];
     for (const k of ['gate', 'live', 'bilan']) reached.delete(k);
     showSetup(); say('Vérifie les valeurs lues avant de commencer.');
   } finally { busy = false; }
@@ -86,7 +88,7 @@ function drawSetup() {
     o = `<label class="f">Stat à ajouter<select id="ek">${c.map(k => `<option ${k === S.exo.key ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label><label class="f">Valeur visée<input id="et" type="number" min="1" value="${S.exo.target}"></label>`;
   }
   if (heavy && S.goal !== 'over') o += `<label class="f">Si une grosse rune tombe<select id="sty"><option value="prudent">La repasser tout de suite (prudent)</option><option value="risque" ${S.style === 'risque' ? 'selected' : ''}>Vider le reliquat d'abord (risqué)</option></select></label>`;
-  $('opts').innerHTML = o; drawDiff();
+  $('opts').innerHTML = o; drawDiff(); keepFm();
   $('lines').innerHTML = S.lines.map((l, i) => `<tr><td>${esc(l.key)}</td>${['val', 'min', 'max', 'target'].map(f => `<td><input type="number" aria-label="${esc(l.key)} ${f}" data-i="${i}" data-f="${f}" value="${l[f]}"></td>`).join('')}<td><select aria-label="${esc(l.key)} rôle" data-i="${i}" data-f="role">${[['garder', 'À garder'], ['sacrifier', 'À sacrifier'], ['ignore', 'Ignorer']].map(([v, t]) => `<option value="${v}" ${l.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('');
 }
 function drawDiff() { const d = Engine.goalDifficulty(S); $('diff').innerHTML = `<span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible', Loterie: 'loterie' }[d.label]}">${d.label === 'Loterie' ? 'Loterie' : `Difficulté ${d.label.toLowerCase()}`}</span> <span class="mut">${esc(d.why.join(', '))}.</span>`; }
@@ -102,6 +104,7 @@ $('setup').addEventListener('change', e => {
   else if (t.id === 'ot') { S.over.target = +t.value; drawDiff(); } else if (t.id === 'ek') { S.exo.key = t.value; drawSetup(); } else if (t.id === 'et') { S.exo.target = +t.value || 1; drawDiff(); }
   else if (t.id === 'sty') S.style = t.value; else if (t.id === 'rel') S.reliquat = +t.value || 0; else if (t.id === 'name') S.name = t.value; else if (t.id === 'lvl') { S.level = +t.value || 0; drawDiff(); }
   else if (['cost', 'budget', 'resale'].includes(t.id)) S[t.id] = +t.value || 0;
+  keepFm();
 });
 $('start').onclick = () => { S.notes = []; $('serr').textContent = ''; if (toUpdate().length) openGate(); else { startFm(); say('Prix des runes à jour. Pose la rune conseillée, l\'appli lit le résultat.'); } };
 function startFm() {
@@ -111,10 +114,12 @@ function startFm() {
 $('edit').onclick = () => { live = false; showSetup(); };
 
 // ---------- Suivi ----------
+// La FM en cours est gardée à chaque changement : un rechargement ne perd plus rien.
+function keepFm() { if (S?.started) save('encours', { server, path, S }); }
 function refresh() {
   advice = Engine.next({ ...S, prices }); S.other = '';
   $('other').innerHTML = '<option value="">Je suis le conseil</option>' + S.lines.map(l => l.key).concat(S.goal === 'exo' && S.exo ? [S.exo.key] : []).filter((k, i, a) => a.indexOf(k) === i).map(k => `<optgroup label="${esc(k)}">${Engine.runesOf(k).map(r => `<option value="${esc(r.name)}">${esc(r.name)} (+${r.amt})</option>`).join('')}</optgroup>`).join('');
-  draw();
+  draw(); keepFm();
 }
 // La rune que le joueur pose vraiment : le conseil, ou son propre choix.
 function played() {
@@ -158,14 +163,17 @@ function view(v) {
 }
 document.addEventListener('click', e => { const g = e.target.closest?.('[data-top]')?.dataset.top, t = g ? $(g).dataset.last || $(g).firstElementChild.dataset.tab : e.target.closest?.('[data-tab]')?.dataset.tab; if (t === 'flow' && flowView === 'intro') return $('goFm').click(); if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
 $('goFm').onclick = () => { reached.clear(); path = 'fm'; plan = null; view('scanv'); };
-$('back').onclick = () => { live = true; lastPrint = ''; view('live'); refresh(); };
+$('back').onclick = () => { live = true; lastPrint = ''; setPause(video ? '' : 'Partage l\'écran du jeu pour reprendre le suivi.', true); view('live'); refresh(); };
 $('bnew').onclick = () => { flowView = 'intro'; view('intro'); };
 // L'overlay montre toujours ce qui se passe : prix, étude ou FM.
 function pipDraw() { if (pip) pip.document.body.innerHTML = pricing ? ($('banque').hidden ? priceCard() : bankCard()) : studying ? studyCard() : S && advice ? cardHtml() : '<div class="adv"><p>En attente.</p></div>'; }
+// Pause visible partout, overlay compris, dès qu'elle dure (deux lectures de suite).
+let pause = '', pauseN = 0;
+function setPause(t, now) { pauseN = t ? pauseN + 1 : 0; const p = t && (now || pauseN > 1) ? t : t ? pause : ''; if (p !== pause) { pause = p; if (S && advice) draw(); } }
 function cardHtml() {
   const a = advice, lim = S.budget, pct = lim ? Math.min(100, S.spent / lim * 100) : 0;
   const foot = `<div class="foot"><div><span>Dépensé</span><b>${fmt(S.spent)}</b></div><div><span>Limite</span><b>${lim ? fmt(lim) : 'aucune'}</b></div><div><span>Reliquat</span><b>${String(S.reliquat).replace('.', ',')}</b></div></div>${lim ? `<div class="meter"><i style="width:${pct}%"></i></div>` : ''}`;
-  const w = a.warn.map(x => `<p class="warn">⚠ ${esc(x)}</p>`).join('');
+  const w = (pause ? `<p class="pause"><b>En pause.</b> ${esc(pause)}</p>` : '') + a.warn.map(x => `<p class="warn">⚠ ${esc(x)}</p>`).join('');
   if (a.kind !== 'rune') {
     const btn = a.kind === 'budget' ? `<div class="row"><button data-act="plus">Continuer : +${fmt(a.step)} kamas</button><button data-act="libre">Continuer sans limite</button><button data-act="fin">Terminer l'item</button></div>` : '';
     return `<div class="adv ${a.kind}"><div class="big">${esc(a.title)}</div><p>${esc(a.why)}</p>${btn}${w}${foot}</div>`;
@@ -191,7 +199,7 @@ function draw() {
 function apply(r) {
   if (r.name && !S.checked) { S.checked = true; if (!S.name) S.name = r.name; S.level ||= Engine.identify([], r.name)?.level || 0; }
   const seen = Object.fromEntries(r.lines.map(l => [l.key, l]));
-  if (r.lines.filter(l => { const o = S.lines.find(x => x.key === l.key); return !o || (l.max != null && o.max !== l.max); }).length >= 2) { live = false; say('Nouvel item détecté : termine l\'item en cours, puis clique sur « Scanner l\'item ».'); return; }
+  if (r.lines.filter(l => { const o = S.lines.find(x => x.key === l.key); return !o || (l.max != null && o.max !== l.max); }).length >= 2) { live = false; const t = 'Nouvel item détecté : termine l\'item en cours, puis clique sur « Scanner l\'item ».'; say(t); setPause(t, true); return; }
   const after = S.lines.map(l => ({ ...l, val: seen[l.key]?.val ?? 0 }));
   for (const l of r.lines) if (!S.lines.some(x => x.key === l.key)) after.push({ ...l, min: l.min ?? 0, max: l.max ?? 0, target: l.val, role: 'garder' });
   const exp = played();
@@ -199,15 +207,15 @@ function apply(r) {
   if (!ev) { missing = 0; return; }
   const lostRows = S.lines.filter(l => l.val !== 0 && !seen[l.key]);
   if (lostRows.length && !Engine.confirmsDrop(ev)) {
-    lastPrint = ''; say(`Ligne ${lostRows.map(l => l.key).join(', ')} illisible, j'attends avant de compter. Si elle est vraiment à 0, corrige-la dans « Modifier les réglages ».`); return;
+    lastPrint = ''; say(`Ligne ${lostRows.map(l => l.key).join(', ')} illisible, j'attends avant de compter. Si elle est vraiment à 0, corrige-la dans « Modifier les réglages ».`); setPause(`Ligne ${lostRows.map(l => l.key).join(', ')} illisible.`); return;
   }
   // Changement inexpliqué : on relit avant d'y croire.
   if (!ev.rune && missing++ < 3) { lastPrint = ''; return; }
   missing = 0;
   let n = 1, cost = ev.rune ? prices[ev.rune.name] || 0 : 0, note = ev.rune ? ev.rune.name : '';
   if (!ev.rune) {
-    const k = exp ? ev.weight / exp.w : 0; n = Math.round(k);
-    if (n >= 1 && Math.abs(k - n) < 0.06) { cost = n * (prices[exp.name] || 0); note = `≈ ${n} × ${exp.name}`; } else note = 'rune inconnue, dépense à corriger';
+    n = Engine.countRunes(ev, exp);
+    if (n >= 1) { cost = n * (prices[exp.name] || 0); note = `≈ ${n} × ${exp.name}`; } else note = 'rune inconnue, dépense à corriger';
   } else if (exp && ev.rune.name === exp.name) {
     const l = S.lines.find(l => l.key === exp.key) || { key: exp.key, val: 0, max: 0 }, lvl = Engine.odds(S.lines, l, exp, S.level).level;
     const s = stats[lvl] ||= { ok: 0, n: 0 }; s.n++; if (ev.type !== 'EC') s.ok++; save('stats', stats);
@@ -225,11 +233,11 @@ async function tick() {
     const f = frame(); if (!f) return;
     if (anchor) { const p = Reader.print(f, anchor); if (p === lastPrint) return; lastPrint = p; }
     const r = await look(); if (!live) return;
-    if (!r.ok) { lastPrint = ''; say(`En pause : ${r.reason}.`); return; }
-    if (r.unknown.length || r.reliquat == null) { lastPrint = ''; say('Lecture incertaine, je réessaie…'); return; }
+    if (!r.ok) { lastPrint = ''; say(`En pause : ${r.reason}.`); setPause(`${r.reason[0].toUpperCase() + r.reason.slice(1)}. Rends-la visible en entier, sans rien dessus.`); return; }
+    if (r.unknown.length || r.reliquat == null) { lastPrint = ''; say('Lecture incertaine, je réessaie…'); setPause('Lecture incertaine : dégage la fenêtre Forgemager.'); return; }
     const sig = JSON.stringify([r.lines, r.reliquat]);
     if (sig !== cand) { cand = sig; lastPrint = ''; return; } // deux lectures identiques exigées
-    say('Suivi en cours.'); apply(r);
+    say('Suivi en cours.'); const n0 = pauseN; apply(r); if (live && pauseN === n0) setPause('');
   } catch (e) { say('Erreur de lecture : ' + e.message); lastPrint = ''; } finally { busy = false; }
 }
 setInterval(tick, 500);
@@ -258,7 +266,7 @@ $('mquit').onclick = () => { flowView = 'intro'; view('intro'); };
 $('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
 $('muse').onclick = () => {
-  const a = assessStudy(), x = a.strat?.kinds[0]; plan = { cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0, ...(x ? { goal: x.t, [x.t]: { key: x.key, target: x.val } } : {}) };
+  const a = assessStudy(), x = a.strat?.kinds[0]; plan = { name: canon(study.name), cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0, ...(x ? { goal: x.t, [x.t]: { key: x.key, target: x.val } } : {}) };
   view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} »${a.strat ? `, objectif ${a.strat.name}` : ''}. Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
 };
 // Un jet est accepté si toutes les stats de l'item sont lues, même quand l'infobulle contient d'autres lignes.
@@ -276,12 +284,16 @@ function absorb(r) {
   }
   if (!name || name.length < 3 || /^niv/i.test(name)) return false;
   if (/^rune /i.test(name)) return false;
+  if (study && r.offers?.length && !Market.same(study.name, name)) study.away = 3;
   const s = study = getStudy(name);
   if (r.offers?.length) {
     // Une offre compte dès qu'elle est lue deux fois de suite, ou survolée : pas de fausse ligne pendant le défilement.
     const id = o => o.lot + ':' + o.price, known = new Set([...s.offers.map(id), ...(s.last || [])]), hov = r.offers[r.hover]; s.last = r.offers.map(id);
     const cur = r.offers.filter(o => !s.hide?.[id(o)]).filter(o => known.has(id(o)) || o === hov || !s.offers.length && !s.first); s.first = true;
+    // Liste rouverte : elle repart du haut. Deux lectures identiques, puis on retire ce qui a été vendu.
+    const top = s.away >= 3 ? 2 : s.top || 0, w0 = s.last.join(); if (s.away >= 3 && Date.now() - s.at > 6e5) s.offers = s.offers.filter(o => s.last.includes(id(o))); s.away = 0; s.at = Date.now();
     const m = Market.mergeOffers(s.offers, cur.map(({ lot, price, unit }) => ({ lot, price, unit }))); s.offers = m.list;
+    if (w0 === s.win) s.offers = Market.prune(s.offers, r.offers, top > 0); s.top = w0 === s.win ? 0 : top - 1; s.win = w0; const t0 = Date.now(); m.at.forEach(o => o.t = t0);
     if (hov && r.tip && !r.tip.range && (!r.tip.name || Market.same(r.tip.name, s.name)) && goodJet(r.tip, s.tpl) && cur.includes(hov)) m.at[cur.indexOf(hov)].jet = r.tip.stats.map(({ key, val }) => ({ key, val }));
   }
   if (r.tip?.range && !r.tip.bad.length && Market.same(r.tip.name, s.name) && !itemIndex[flatN(s.name)]) s.tpl = r.tip.stats.map(({ key, min, max }) => ({ key, min, max }));
@@ -309,6 +321,8 @@ function drawStudy() {
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
   $('mhelp').hidden = !a.target || !a.budget; if (a.target && a.budget) { const left = Math.floor(a.target * 0.98 - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : ${a.strat ? `le prix des runes pour ajouter « ${esc(a.strat.name)} », si aucune ne ratait` : 'le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait'}. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
+  const low = study?.offers.length && study.offers.filter(o => !a.suspects?.has(o)).reduce((x, y) => y.unit < x.unit ? y : x, { unit: 1e15 }), am = low?.t ? Math.floor((Date.now() - low.t) / 6e4) : 0;
+  if (am >= 10) $('mtodo').innerHTML += `<p class="warn">La moins chère n'a pas été revue depuis ${am} minutes : rouvre l'item pour vérifier qu'elle est toujours en vente.</p>`;
   const us = study && usual('item', canon(study.name), 'f'); if (us && us.t !== 'Habituel') $('mtodo').innerHTML += `<p class="warn">La moins chère est ${Math.abs(Math.round(us.r * 100))} % ${us.r < 0 ? 'sous' : 'au-dessus de'} ton prix habituel (${fmt(us.med)}), d'après ton suivi.</p>`;
   $('mname').textContent = study?.name || 'Aucun item lu'; if (document.activeElement !== $('mfix')) $('mfix').value = ''; $('muse').disabled = !study?.offers.length;
   drawMine();
@@ -326,7 +340,7 @@ async function studyTick() {
   if (!studying || pricing || busy || !video) return; busy = true;
   try { const f = frame(); if (!f) return; let r = null; // Lecture rapide des offres, avec une lecture complète de temps en temps (cours du marché, autre item).
     if (lotAt && lotAt.W === f.width && sturn++ % 4) r = await Market.quick(f, lotAt, f.width, f.height);
-    if (!r || !r.name) { r = await Market.read(f, f.width, f.height); lotAt = r.offers?.length ? r.lotAt : null; } if (studying && absorb(r)) { noteStudy(); drawStudy(); } }
+    if (!r || !r.name) { r = await Market.read(f, f.width, f.height); lotAt = r.offers?.length ? r.lotAt : null; if (study && !r.offers?.length) study.away = (study.away || 0) + 1; } if (studying && absorb(r)) { noteStudy(); drawStudy(); } }
   catch (e) { say('Erreur de lecture : ' + e.message); } finally { busy = false; }
 }
 setInterval(studyTick, 300);

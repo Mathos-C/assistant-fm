@@ -5,15 +5,18 @@ const fresh = n => prices[n] > 0 && Date.now() - (pdates[n] || 0) < DAY;
 const toUpdate = () => runeList().filter(r => !fresh(r.name));
 function setPrice(name, val, src) {
   // Le prix moyen n'écrase pas un prix exact ou saisi il y a moins de 24 h.
-  if (src === 'moyen' && fresh(name) && psrc[name] !== 'moyen') return false;
+  // Sauf un prix lu plus de deux fois trop bas ou trop haut : c'est une erreur de lecture.
+  if (src === 'moyen' && fresh(name) && psrc[name] !== 'moyen' && !(psrc[name] === 'exact' && (val > prices[name] * 2.5 || val < prices[name] / 2.5))) return false;
   if (val > 0) { note('rune', name, { p: val }); prices[name] = val; pdates[name] = Date.now(); psrc[name] = src; } else { delete prices[name]; delete pdates[name]; delete psrc[name]; }
   save('prices', prices); save('pdates', pdates); save('psrc', psrc); return true;
 }
+// Meilleur prix à l'unité, sans les prix lus à moitié (« 3 198 » → 198) : deux fois sous tous les autres, c'est suspect.
+function bestUnit(offers) { const u = offers.map(o => o.unit).sort((a, b) => a - b); while (u.length > 1 && u[0] < u[1] * 0.5) u.shift(); return u[0]; }
 // Prix lus à l'écran, acceptés après deux lectures identiques (la liste peut être en train de défiler).
 function absorbPrices(r) {
   const was = pseen; pseen = (r.list?.length || 0) + (r.offers?.length ? 1 : 0); if (pricing && was !== pseen) setTimeout(() => { drawPrices(); redrawBanque(); });
   const seen = (r.list || []).map(x => [x.name, x.rune, x.price, 'moyen']), n = r.name && r.offers?.length && Market.findName(r.name);
-  if (n) seen.push([n, /^Rune /.test(n) ? Market.findRune(n) : null, Math.ceil(Math.min(...r.offers.map(o => o.unit))), 'exact']);
+  if (n) seen.push([n, /^Rune /.test(n) ? Market.findRune(n) : null, Math.ceil(bestUnit(r.offers)), 'exact']);
   let ok = 0;
   for (const [name, rune, p, src] of seen) {
     const id = name + src; if (pcand[id] === p && (rune ? setPrice(rune, p, src) : setRes(name, p, src))) { ok++; plast = [`${rune || name} ${fmt(p)}`, ...plast.filter(x => !x.startsWith((rune || name) + ' '))].slice(0, 5); } pcand[id] = p;
@@ -68,7 +71,7 @@ hist = hist.map(clean); save('hist', hist);
 const inv = h => h.cost + h.spent, sold = h => h.status === 'vendu' && h.sold > 0, gain = h => h.sold * TAX - inv(h);
 function record() {
   const h = clean({ srv: server, name: S.name, goal: S.goal, cost: S.cost, spent: S.spent, date: Date.now(), count: S.count, jet: S.lines });
-  hist.unshift(h); save('hist', hist); live = false; S = null; advice = null; return h;
+  hist.unshift(h); save('hist', hist); live = false; S = null; advice = null; setPause(''); try { localStorage.removeItem('fm.encours'); } catch { /* stockage indisponible */ } return h;
 }
 var last = null; // item du dernier bilan
 $('end').onclick = () => {
@@ -110,7 +113,7 @@ function drawDash() {
 $('hrows').addEventListener('change', e => { const d = e.target.dataset, h = hist[d.h]; if (!h) return; const o = { [d.hf]: d.hf === 'status' ? e.target.value : num(e.target.value) }; if (d.hf === 'sold' && o.sold) o.status = 'vendu'; upd(h, o); drawDash(); });
 $('hrows').addEventListener('click', e => { const i = e.target.dataset.del; if (i != null && confirm(`Supprimer « ${hist[i].name} » de l'historique ?`)) { hist.splice(i, 1); save('hist', hist); drawDash(); } });
 const PER = srv => ({ prices: load('prices', {}, srv), pdates: load('pdates', {}, srv), psrc: load('psrc', {}, srv), carnet: load('carnet', {}, srv), res: load('res', {}, srv), coefs: load('coefs', {}, srv), marche: load('marche', {}, srv), brise: load('brise', {}, srv) });
-$('export').onclick = async () => { await sready; const servers = Object.fromEntries(SERVERS.map(s => [s, PER(s)]).filter(([, d]) => Object.values(d).some(o => Object.keys(o).length))), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 2, server, servers, hist, stats, tries, sources, suivi: dumpSuivi() })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+$('export').onclick = async () => { await sready; const servers = Object.fromEntries(SERVERS.map(s => [s, PER(s)]).filter(([, d]) => Object.values(d).some(o => Object.keys(o).length))), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'assistant-fm', v: 2, server, servers, regles, hist, stats, tries, sources, suivi: dumpSuivi() })], { type: 'application/json' })); a.download = `assistant-fm-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
 $('import').onclick = () => $('ifile').click();
 $('ifile').onchange = async e => {
   try {
@@ -121,6 +124,7 @@ $('ifile').onchange = async e => {
     const all = d.servers || { Dakal: d };
     for (const srv of SERVERS) { const x = all[srv]; for (const k of SCOPED) if (!x) localStorage.removeItem(skey(k, srv)); else localStorage.setItem(skey(k, srv), JSON.stringify(k === 'carnet' ? cleanCarnet(x.carnet) : k === 'psrc' ? x.psrc || {} : k === 'brise' ? nums(x.brise) : k === 'res' ? cleanRes(x.res) : k === 'marche' ? cleanMarche(x.marche) : k === 'coefs' ? Object.fromEntries(Object.entries(x.coefs || {}).filter(([, v]) => Array.isArray(v)).map(([n, v]) => [n, v.map(num)])) : nums(x[k]))); }
     hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
+    if (d.regles) { for (const k of ['ventes', 'marge']) if (Number.isFinite(d.regles[k])) regles[k] = d.regles[k]; save('regles', regles); $('rvent').value = regles.ventes; $('rmarge').value = regles.marge; }
     sources = cleanSources(d.sources); indexSources(); for (const [k, v] of Object.entries({ hist, stats, tries, sources })) save(k, v); if (d.suivi) await restoreSuivi(d.suivi); else { save('suivi1', false); await restoreSuivi({}); seed(); await flush(); } setServer(SERVERS.includes(d.server) ? d.server : server); view('dash'); say('Sauvegarde restaurée.');
   } catch { say('Ce fichier n\'est pas une sauvegarde de l\'Assistant FM.'); } finally { e.target.value = ''; }
 };

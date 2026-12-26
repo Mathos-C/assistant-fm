@@ -15,6 +15,16 @@ const Market = (() => {
     return { list: list.sort((a, b) => a.lot - b.lot || a.price - b.price), at };
   }
 
+  // Retire les offres vendues : absentes d'une fenêtre où toutes les lignes sont lues.
+  // haut : la liste vient d'être rouverte, donc rien de moins cher n'existe au-dessus.
+  function prune(list, cur, haut) {
+    const ys = cur.map(o => o.y); if (cur.length < 3 || ys.some(y => y == null)) return list;
+    const gap = ys.slice(1).map((y, i) => y - ys[i]), mid = [...gap].sort((a, b) => a - b)[gap.length >> 1]; if (gap.some(g => g > mid * 1.5) || ys[0] > mid * 1.5) return list; // une ligne n'a pas été lue
+    const cmp = (a, b) => a.lot - b.lot || a.price - b.price, first = cur[0], end = cur.at(-1), left = cur.map(o => o.lot + ':' + o.price), keep = new Set();
+    for (const o of [...list].sort((a, b) => !!b.jet - !!a.jet)) { const inside = cmp(o, end) < 0 && (haut ? true : cmp(o, first) > 0), i = left.indexOf(o.lot + ':' + o.price); if (i >= 0) { left.splice(i, 1); keep.add(o); } else if (!inside) keep.add(o); }
+    return list.filter(o => keep.has(o));
+  }
+
   // ---------- Verdict (calcul pur) ----------
   // Qualité d'un jet, de 0 (tout au min) à 1 (tout au max), pondérée par le poids des stats.
   function quality(jet, tpl) {
@@ -169,7 +179,7 @@ const Market = (() => {
     for (const l of pr.lines) {
       const y = mid(l), price = digits(l.text), m = lots.lines.find(o => Math.abs(mid(o) - y) < 12 * U), n = m && digits(m.text);
       if (!price || ![1, 10, 100, 1000].includes(n) || l.bbox.y1 - l.bbox.y0 < hm * 0.75) continue; // ligne coupée par le défilement
-      const i = Math.round(y) * 4; out.offers.push({ lot: n, price, unit: price / n, lum: px[i] + px[i + 1] + px[i + 2] });
+      const i = Math.round(y) * 4; out.offers.push({ lot: n, price, unit: price / n, y: Math.round(y / U), lum: px[i] + px[i + 1] + px[i + 2] });
     }
     const s = out.offers.map(o => o.lum).sort((a, b) => a - b), med = s[s.length >> 1]; out.hover = out.offers.findIndex(o => o.lum > med + 45);
     // Le nom est plus ou moins haut selon l'item : on garde la hauteur où on lit un item connu.
@@ -236,6 +246,6 @@ const Market = (() => {
     }
     return out;
   }
-  return { estimate, suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
+  return { prune, estimate, suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
 })();
 if (typeof module !== "undefined") module.exports = Market;

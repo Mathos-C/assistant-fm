@@ -36,17 +36,27 @@ const Engine = (() => {
     const lost = losses.reduce((s, l) => s + l.n * W(l.key), 0);
     const spent = r1(lost - dRel); // poids réellement payé par la tentative
     const near = (a, b) => Math.abs(a - b) < EPS;
+    // La Vitalité peut perdre un point de trop (tuto) : le poids payé dépasse alors la rune de 0,2.
+    const vit = losses.some(l => l.key === 'Vitalité') ? W('Vitalité') : 0, paid = w => near(spent, w) || vit > 0 && near(spent, w + vit);
     if (gains.length === 1) {
       const g = gains[0], rune = runesOf(g.key).find(r => r.amt === g.n);
       if (rune && !losses.length && near(dRel, 0)) return { type: 'SC', rune, gains, losses, dRel };
-      if (rune && near(spent, rune.w)) return { type: 'SN', rune, gains, losses, dRel };
+      if (rune && paid(rune.w)) return { type: 'SN', rune, gains, losses, dRel };
     }
     if (!gains.length) {
-      if (expected && near(spent, expected.w)) return { type: 'EC', rune: expected, gains, losses, dRel };
+      if (expected && paid(expected.w)) return { type: 'EC', rune: expected, gains, losses, dRel };
       // Même poids qu'une autre rune : on ne sait pas laquelle.
       return { type: 'EC?', rune: null, weight: spent, gains, losses, dRel };
     }
     return { type: '?', rune: null, weight: spent, gains, losses, dRel };
+  }
+
+  // Plusieurs runes posées entre deux lectures : combien, au minimum ? 0 si les chiffres ne collent pas.
+  function countRunes(ev, exp) {
+    if (!ev || !exp || ev.rune || ev.gains.length > 1 || ev.gains.length && ev.gains[0].key !== exp.key || ev.weight < -EPS) return 0;
+    const ok = ev.gains.length ? ev.gains[0].n / exp.amt : 0, paid = Math.floor((ev.weight + EPS) / exp.w), rest = ev.weight - paid * exp.w;
+    if (!Number.isInteger(ok) || rest > EPS && !(ev.losses.some(l => l.key === 'Vitalité') && rest <= paid * W('Vitalité') + EPS)) return 0;
+    return Math.max(ok, paid);
   }
 
   // Une ligne absente de la lecture est-elle vraiment tombée à 0 ? Seulement si les poids le
@@ -134,10 +144,12 @@ const Engine = (() => {
     if (spec && s.over.target > cap(spec)) warn.push(`${spec.key} ne peut pas dépasser ${cap(spec)} (règle des 101 de poids).`);
     const wanted = L.filter(l => l.role === 'garder' || l === spec);
     // À moins d'une petite rune de la cible (ex. 47/50 Vitalité), on considère que c'est bon.
-    const gaps = wanted.filter(l => { const g = goalOf(l) - l.val, a = runesOf(l.key)[0].amt; return g > 0 && (a === 1 || g >= a) && l.val + a <= cap(l); });
+    const gaps = wanted.filter(l => (l.max || 0) > 0 || l === spec).filter(l => { const g = goalOf(l) - l.val, a = runesOf(l.key)[0].amt; return g > 0 && (a === 1 || g >= a) && l.val + a <= cap(l); });
     const heavyGap = gaps.find(l => W(l.key) >= HEAVY);
     const others = gaps.filter(l => l !== heavyGap && l !== spec);
     const overs = L.filter(isOver);
+    // Un exo tombé ne se repasse qu'une fois l'item remonté (étape 4), jamais dans la foulée.
+    for (const l of wanted) if ((l.max || 0) <= 0 && l.val < l.target && !(s.goal === 'exo' && s.exo?.key === l.key)) warn.push(`L'exo ${l.key} est tombé. Pour le retenter, remonte d'abord l'item, puis choisis l'objectif Exo.`);
 
     const go = (l, rune, why, extra = {}) => {
       const p = price(rune);
@@ -204,6 +216,6 @@ const Engine = (() => {
     }
     return stop('Objectif atteint : arrête-toi là 🎉', 'Chaque rune de plus risque de casser ce que tu viens de réussir.', 'done');
   }
-  return { identify, difficulty, goalDifficulty, tune, next, explain, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
+  return { identify, difficulty, goalDifficulty, tune, next, explain, countRunes, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;
