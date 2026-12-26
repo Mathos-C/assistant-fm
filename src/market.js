@@ -18,16 +18,47 @@ const Market = (() => {
   // ---------- Verdict (calcul pur) ----------
   // Qualité d'un jet, de 0 (tout au min) à 1 (tout au max), pondérée par le poids des stats.
   function quality(jet, tpl) {
-    let got = 0, tot = 0; const special = [];
+    let got = 0, tot = 0; const special = [], kinds = [];
     for (const t of tpl) {
       const v = jet.find(j => j.key === t.key)?.val ?? 0, w = W(t.key);
       if (t.max > t.min) { tot += (t.max - t.min) * w; got += Math.max(0, Math.min(t.max, v) - t.min) * w; }
-      if (v > t.max) special.push(`over ${t.key} ${v}`);
+      // Un point de trop ne fait pas un over : il faut au moins 3 de poids au-dessus du max.
+      if ((v - t.max) * w >= 3) { special.push(`over ${t.key} ${v}`); kinds.push({ t: 'over', key: t.key, val: v, max: t.max }); }
     }
-    for (const j of jet) if (!tpl.some(t => t.key === j.key)) special.push(`exo ${j.key} ${j.val}`);
-    return { q: tot ? got / tot : 1, special };
+    for (const j of jet) if (!tpl.some(t => t.key === j.key)) { special.push(STATS[j.key].unique ? 'arme de chasse' : `exo ${j.key} ${j.val}`); kinds.push({ t: 'exo', key: j.key, val: j.val, max: 0 }); }
+    return { q: tot ? got / tot : 1, special, kinds };
   }
-  function assess({ craft = 0, name, tpl, offers: all = [], sales, prices = {} }) {
+  // Un prix lu sans son premier chiffre (« 4 999 » → 999) : bien moins cher que le reste, et fin d'un autre prix.
+  function suspects(offers) {
+    const out = new Set(); for (const o of offers) {
+      if (o.ok) continue; const rest = offers.filter(p => p !== o && p.lot === o.lot && !(p.price === o.price)), next = Math.min(...rest.map(p => p.price));
+      if (rest.length && o.price < next * 0.5 && rest.some(p => String(p.price).endsWith(String(o.price)))) out.add(o);
+    }
+    return out;
+  }
+  const groupName = k => k.map(x => x.t === 'exo' ? STATS[x.key].unique ? 'Arme de chasse' : `Exo ${x.key}` : `Over ${x.key}`).sort().join(' + ');
+  // Ce que rapporteraient les versions spéciales (over, exo) affichées en ce moment.
+  function strategies({ rated, base, median, prices }) {
+    const g = {}; for (const o of rated) if (o.kinds.length) (g[groupName(o.kinds)] ||= []).push(o);
+    return Object.entries(g).map(([name, l]) => {
+      const low = l.reduce((a, b) => b.unit < a.unit ? b : a), k = low.kinds, room = Math.floor(low.unit * 0.98 - base), heavy = Math.max(...k.filter(x => x.t === 'exo').map(x => W(x.key)), 0);
+      let runes = 0, miss = false; for (const x of k) { const R = STATS[x.key].runes.filter(([n]) => prices[n]).map(([n, a]) => prices[n] / a); if (R.length) runes += Math.min(...R) * (x.val - x.max); else miss = true; }
+      const ease = heavy >= 30 ? ['loterie', 0.01] : k.length > 1 ? ['difficile', 0.1] : heavy ? heavy <= 6 ? ['jouable', 0.5] : ['difficile', 0.15] : ['selon l\'over', 0.25];
+      return { name, n: l.length, from: low.unit, kinds: k, room, budget: Math.max(0, Math.floor(room * 0.7)), runes: miss ? null : Math.round(runes), ease: ease[0], times: median ? low.unit / median : 0, score: room * ease[1] / Math.max(1, median ? low.unit / median / 3 : 1) };
+    }).sort((a, b) => b.score - a.score);
+  }
+  function assess(p) {
+    const bad = suspects(p.offers || []), a = jetVerdict({ ...p, offers: (p.offers || []).filter(o => !bad.has(o)) }); a.suspects = bad;
+    if (bad.size) a.notes.unshift(`${[...bad].map(o => o.price.toLocaleString('fr-FR')).join(', ')} : prix sans doute mal lu, non compté. Retire-le ou garde-le dans la liste.`);
+    const buy = p.craft > 0 && p.craft < a.floor ? p.craft : a.floor; a.strats = a.floor ? strategies({ rated: a.rated, base: buy, median: p.sales?.median, prices: p.prices || {} }) : [];
+    const s = a.strats.find(x => x.room > 0 && x.ease !== 'loterie');
+    if (s && ['no', 'wait'].includes(a.level) && !a.todo.length && a.perDay >= 0.5) {
+      const far = s.times > 3, jet = a.level === 'no' ? 'Le jet seul ne rapporte rien ici' : 'Aucun beau jet n\'est en vente';
+      Object.assign(a, { level: 'maybe', title: `Vise plutôt : ${s.name}`, why: `${jet}, mais les versions « ${s.name} » sont affichées dès ${s.from.toLocaleString('fr-FR')}.${far ? ` C'est ${Math.round(s.times)} fois le prix médian vendu : peu d'acheteurs paient ce prix, teste avec un seul exemplaire.` : ''}`, target: s.from, budget: s.budget, buy, minCost: s.runes, strat: s });
+    }
+    return a;
+  }
+  function jetVerdict({ craft = 0, name, tpl, offers: all = [], sales, prices = {} }) {
     // On FM un exemplaire à la fois : les lots ne servent de référence qu'à défaut d'offre à l'unité.
     const singles = all.filter(o => o.lot === 1), lots = all.filter(o => o.lot > 1), offers = singles.length ? singles : all;
     const todo = [], notes = [];
@@ -41,7 +72,6 @@ const Market = (() => {
     if (floor && sales && floor > sales.median * 1.25) notes.push(`Les offres sont ${Math.round((floor / sales.median - 1) * 100)} % au-dessus du prix médian vendu : le prix peut retomber.`);
     if (floor && sales && floor < sales.median * 0.8) notes.push(`La moins chère est ${Math.round((1 - floor / sales.median) * 100)} % sous le prix médian vendu : regarde son jet, c'est peut-être une bonne affaire.`);
     if (lots.length) notes.push(`Cet item se vend aussi par lots, dès ${Math.round(Math.min(...lots.map(o => o.unit))).toLocaleString('fr-FR')} l'unité : beaucoup d'acheteurs ne regardent sans doute pas le jet.`);
-    for (const o of rated.filter(o => o.special.length)) notes.push(`${o.special.join(', ')} : affiché à ${o.unit.toLocaleString('fr-FR')}.`);
     if (todo.length) return { ...base, level: 'wait', title: 'Étude en cours', why: '' };
     if (perDay < 0.5) return { ...base, level: 'no', title: 'À éviter', why: 'Il se vend moins d\'une fois tous les deux jours : tes kamas resteraient bloqués.' };
     const plain = rated.filter(o => !o.special.length), good = plain.filter(o => o.q >= 0.85);
@@ -179,6 +209,6 @@ const Market = (() => {
     }
     return out;
   }
-  return { findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
+  return { suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
 })();
 if (typeof module !== "undefined") module.exports = Market;

@@ -52,7 +52,7 @@ $('scan').onclick = async () => {
     const r = await look();
     if (!r.ok) return say(`Lecture impossible (${r.reason}). Vérifie que la fenêtre est visible en entier et que rien ne la recouvre.`);
     const raw = r.lines.map(l => ({ ...l, min: l.min ?? 0, max: l.max ?? 0 })), known = Engine.identify(raw, r.name);
-    S = { name: r.name || known?.name || '', level: known?.level || 0, goal: 'revente', reliquat: r.reliquat ?? 0, lines: Engine.defaults(raw, 'revente', known?.level), spent: 0, journal: [], count: {}, style: 'prudent', resale: lastSale(r.name || known?.name), ...(plan || {}) }; plan = null;
+    S = { name: r.name || known?.name || '', level: known?.level || 0, goal: 'revente', reliquat: r.reliquat ?? 0, lines: Engine.defaults(raw, plan?.goal || 'revente', known?.level), spent: 0, journal: [], count: {}, style: 'prudent', resale: lastSale(r.name || known?.name), ...(plan || {}) }; plan = null;
     S.notes = [...(r.reliquat == null ? ['Reliquat non lu : saisis-le.'] : []), ...r.lines.filter(l => l.max == null).map(l => `${l.key} : max non lu. Laisse 0 si c'est un exo, sinon corrige.`), ...r.unknown.map(u => `Ligne non reconnue : « ${u} »`)];
     showSetup(); say('Vérifie les valeurs lues avant de commencer.');
   } finally { busy = false; }
@@ -245,8 +245,8 @@ $('mquit').onclick = () => view('intro');
 $('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
 $('muse').onclick = () => {
-  const a = assessStudy(); plan = { cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0 };
-  view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} ». Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
+  const a = assessStudy(), x = a.strat?.kinds[0]; plan = { cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0, ...(x ? { goal: x.t, [x.t]: { key: x.key, target: x.val } } : {}) };
+  view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} »${a.strat ? `, objectif ${a.strat.name}` : ''}. Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
 };
 // Un jet est accepté si toutes les stats de l'item sont lues, même quand l'infobulle contient d'autres lignes.
 function goodJet(tip, tpl) { return tpl?.length ? tpl.filter(t => tip.stats.some(s => s.key === t.key)).length >= Math.max(1, tpl.length - (tip.bad.length ? 0 : 2)) : !tip.bad.length; }
@@ -267,9 +267,9 @@ function absorb(r) {
   if (r.offers?.length) {
     // Une offre compte dès qu'elle est lue deux fois de suite, ou survolée : pas de fausse ligne pendant le défilement.
     const id = o => o.lot + ':' + o.price, known = new Set([...s.offers.map(id), ...(s.last || [])]), hov = r.offers[r.hover]; s.last = r.offers.map(id);
-    const cur = r.offers.filter(o => known.has(id(o)) || o === hov || !s.offers.length && !s.first); s.first = true;
+    const cur = r.offers.filter(o => !s.hide?.[id(o)]).filter(o => known.has(id(o)) || o === hov || !s.offers.length && !s.first); s.first = true;
     const m = Market.mergeOffers(s.offers, cur.map(({ lot, price, unit }) => ({ lot, price, unit }))); s.offers = m.list;
-    if (hov && r.tip && !r.tip.range && (!r.tip.name || Market.same(r.tip.name, s.name)) && goodJet(r.tip, s.tpl)) m.at[cur.indexOf(hov)].jet = r.tip.stats.map(({ key, val }) => ({ key, val }));
+    if (hov && r.tip && !r.tip.range && (!r.tip.name || Market.same(r.tip.name, s.name)) && goodJet(r.tip, s.tpl) && cur.includes(hov)) m.at[cur.indexOf(hov)].jet = r.tip.stats.map(({ key, val }) => ({ key, val }));
   }
   if (r.tip?.range && !r.tip.bad.length && Market.same(r.tip.name, s.name) && !itemIndex[flatN(s.name)]) s.tpl = r.tip.stats.map(({ key, min, max }) => ({ key, min, max }));
   if (r.sales && (!r.salesName || Market.same(r.salesName, s.name))) { s.sales = r.sales; if (r.day) s.days[r.day.date] = r.day; }
@@ -282,15 +282,26 @@ function studyCard() {
   const n = study ? study.offers.filter(o => o.jet).length : 0;
   return `<div class="adv ${a.level}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
   <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>${a.make ? 'À fabriquer' : 'Médian vendu'}</span><b>${k0(a.make ? a.buy : study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
-  ${a.target ? `<div class="foot"><div><span>Beau jet dès</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${touring && nextUp() ? `<p class="mut">Prochain item de ton carnet à étudier : <b>${esc(nextUp().name)}</b></p>` : ''}</div>`;
+  ${a.target ? `<div class="foot"><div><span>${a.strat ? 'Affiché dès' : 'Beau jet dès'}</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${touring && nextUp() ? `<p class="mut">Prochain item de ton carnet à étudier : <b>${esc(nextUp().name)}</b></p>` : ''}</div>`;
 }
+let mfilter = '';
+$('etude').addEventListener('click', e => {
+  const d = e.target.dataset; if (d.mk != null) mfilter = d.mk; else if (d.okoff) study.offers[+d.okoff].ok = true;
+  else if (d.deloff) { const o = study.offers.splice(+d.deloff, 1)[0]; if (!study.offers.some(p => p.price === o.price && p.lot === o.lot)) (study.hide ||= {})[o.lot + ':' + o.price] = 1; noteStudy(); }
+  else if (e.target.id === 'mundo') study.hide = {}; else return; drawStudy();
+});
 function drawStudy() {
   const a = assessStudy(), h = studyCard();
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
-  $('mhelp').hidden = !a.target; if (a.target) { const left = Math.floor(a.target * 0.98 - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
+  $('mhelp').hidden = !a.target || !a.budget; if (a.target && a.budget) { const left = Math.floor(a.target * 0.98 - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : ${a.strat ? `le prix des runes pour ajouter « ${esc(a.strat.name)} », si aucune ne ratait` : 'le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait'}. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
   $('mname').textContent = study?.name || 'Aucun item lu'; if (document.activeElement !== $('mfix')) $('mfix').value = ''; $('muse').disabled = !study?.offers.length;
-  $('moffers').innerHTML = (study?.offers || []).map(o => { const q = o.jet && study.tpl ? Market.quality(o.jet, study.tpl) : null; return `<tr><td><b>${fmt(o.unit)}</b></td><td>${o.lot}</td><td>${o.jet ? `${q ? `<b>${Math.round(q.q * 100)} %</b> ` : ''}<span class="mut">${esc(o.jet.map(j => j.val + ' ' + j.key).join(', '))}${q?.special.length ? ' · ' + esc(q.special.join(', ')) : ''}</span>` : '<span class="mut">à survoler</span>'}</td></tr>`; }).join('');
+  const kindsAll = new Set(), offs = (study?.offers || []).map((o, i) => { const q = o.jet && study.tpl ? Market.quality(o.jet, study.tpl) : null, g = !o.jet ? 'À survoler' : q?.kinds.length ? Market.groupName(q.kinds) : q?.q >= 0.85 ? 'Beau jet' : 'Jet normal'; kindsAll.add(g); return { o, i, q, g }; });
+  if (!kindsAll.has(mfilter)) mfilter = '';
+  $('mkinds').innerHTML = kindsAll.size > 1 ? [['', `Toutes (${offs.length})`], ...[...kindsAll].map(g => [g, `${g} (${offs.filter(x => x.g === g).length})`])].map(([k, t]) => `<button data-mk="${esc(k)}" aria-pressed="${k === mfilter}">${esc(t)}</button>`).join('') : '';
+  $('moffers').innerHTML = offs.filter(x => !mfilter || x.g === mfilter).map(({ o, i, q, g }) => { const sus = a.suspects?.has(o), sp = q?.kinds.length; return `<tr class="${sus ? 'sus' : ''}"><td><b>${fmt(o.unit)}</b></td><td>${o.lot}</td><td>${sus ? '<span class="pill faible">Prix douteux</span> ' : ''}${o.jet ? `<span class="pill ${sp ? 'spec' : g === 'Beau jet' ? 'bonne' : ''}">${esc(g)}</span>${q ? ` <b>${Math.round(q.q * 100)} %</b>` : ''}<br><span class="mut">${o.jet.map(j => { const k = q?.kinds.find(k => k.key === j.key), t = STATS[j.key].unique ? 'Arme de chasse' : `${j.val} ${j.key}`; return k ? `<b class="sp">${esc(t)}</b>` : esc(t); }).join(', ')}</span>` : '<span class="mut">à survoler</span>'}</td><td class="act">${sus ? `<button class="link" data-okoff="${i}">Garder</button>` : ''}<button class="link" data-deloff="${i}" aria-label="Retirer l'offre à ${fmt(o.unit)}">Retirer</button></td></tr>`; }).join('');
+  const nh = Object.keys(study?.hide || {}).length; $('mundo').hidden = !nh; $('mundo').textContent = `Remettre les offres retirées (${nh})`;
+  $('mstratc').hidden = !a.strats?.length; $('mstrat').innerHTML = (a.strats || []).map(s => `<tr><td><b>${esc(s.name)}</b><br><span class="mut">${s.n} offre${s.n > 1 ? 's' : ''}</span></td><td>${fmt(s.from)}</td><td class="${s.room > 0 ? 'pos' : 'neg'}">${signed(s.room)}</td><td>${s.runes == null ? '<span class="mut">à relever</span>' : fmt(s.runes)}</td><td>${s.ease}</td></tr>`).join('');
   const days = Object.values(study?.days || {}).sort((a, b) => a.date.slice(3).localeCompare(b.date.slice(3)) || a.date.localeCompare(b.date)); $('mdaysc').hidden = !days.length;
   $('mdays').innerHTML = days.map(d => `<tr><td>${esc(d.date)}</td><td>${fmt(d.price)}</td><td>${fmt(d.sold)}</td></tr>`).join('');
 }

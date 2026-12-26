@@ -40,3 +40,13 @@ t('défilement : offres réunies sans doublon, jets gardés', () => {
   const saut = M.mergeOffers(all.slice(0, 5), all.slice(9, 14)); A.equal(saut.list.length, 10); // défilement brusque
   const vendu = M.mergeOffers(all.slice(0, 8), all.slice(0, 8).filter((_, i) => i !== 1)); A.equal(vendu.list.length, 8);
 });
+t('cas réel du Taille-haie : 999 écarté, arme de chasse et over séparés', () => {
+  const tp = [['Vitalité', 41, 50], ['Puissance', 16, 20], ['Dommages Terre', 7, 10], ['Dommages Eau', 7, 10], ['Dommages Air', 7, 10]].map(([key, min, max]) => ({ key, min, max }));
+  const f = (price, v, x) => ({ lot: 1, price, unit: price, jet: [...tp.map((t, i) => ({ key: t.key, val: v[i] })), ...(x ? [{ key: 'Arme de chasse', val: 1 }] : [])] });
+  const offers = [f(999, [42, 17, 10, 10, 10]), f(4999, [42, 17, 10, 10, 10]), f(8440, [49, 16, 9, 8, 8]), f(8450, [51, 18, 7, 7, 10]), f(35000, [45, 18, 9, 9, 9], 1), f(39000, [45, 18, 9, 9, 9], 1), f(69999, [118, 18, 9, 9, 9]), f(95000, [147, 18, 9, 9, 9])];
+  const a = M.assess({ name: 'Taille-haie primitif du Wobot', tpl: tp, offers, sales: { median: 4462, sold: 390, days: 30 }, prices: { Chasse: 900, Vi: 10 } });
+  A.equal(a.floor, 4999); A.equal([...a.suspects][0].price, 999); A.match(a.title, /Arme de chasse/); A.equal(a.target, 35000); A.equal(a.minCost, 900); A.match(a.why, /8 fois/); A.deepEqual(a.strats.map(s => s.name).sort(), ['Arme de chasse', 'Over Vitalité']);
+  A.equal(M.quality(offers[3].jet, tp).kinds.length, 0); // 51 Vitalité sur 50 : pas un over
+  offers[0].ok = true; A.equal(M.assess({ tpl: tp, offers, sales: { median: 4462, sold: 390, days: 30 }, prices: {} }).floor, 999);
+  const pa = M.assess({ tpl: tp, offers: [f(5000, [42, 17, 10, 10, 10]), f(5100, [42, 17, 10, 10, 10]), { ...f(900000, [45, 18, 9, 9, 9]), jet: [...f(1, [45, 18, 9, 9, 9]).jet, { key: 'PA', val: 1 }] }], sales, prices }); A.equal(pa.strats[0].ease, 'loterie'); A.equal(pa.level, 'no');
+});
