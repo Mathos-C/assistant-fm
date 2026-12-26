@@ -18,11 +18,22 @@ function potential(name) {
   const lines = it[2].map(([k, min, max]) => ({ key: statKeys[k], min, max, val: min, role: 'garder' })), span = lines.reduce((s, l) => s + (l.max > 0 ? (l.max - l.min) * Engine.W(l.key) : 0), 0), d = Engine.difficulty(lines, it[1]);
   return { name: it[0], level: it[1], type: it[3], sale: it[4] !== 0, span, d, kind: span >= 10 ? 'jet' : 'exo' };
 }
-function selection(t) {
-  return t.items.map(([n, c]) => ({ ...potential(n), share: c / t.n })).filter(x => x.name && x.sale)
-    .map(x => ({ ...x, guide: (GUIDE[x.name] || []).filter(([a, b]) => a <= t.max && b >= t.min) }))
-    .map(x => ({ ...x, score: (x.guide.length ? 1.25 : 1) * x.share * (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4) })).sort((a, b) => b.score - a.score).slice(0, 10);
+// Items de la tranche : portés dans les builds, cités par un guide, modifiés par la bêta, ou simplement de ce niveau.
+const patchNames = new Set([...PATCH.items, ...(PATCH.prec?.items || [])].map(o => o.nom));
+const pools = {};
+function pool(i) {
+  if (pools[i]) return pools[i]; const t = META.tranches[i], worn = Object.fromEntries(t.items);
+  const names = new Set([...Object.keys(worn), ...ITEMS.filter(x => x[1] >= t.min && x[1] <= t.max).map(x => x[0])]);
+  return pools[i] = [...names].map(n => potential(n)).filter(x => x && x.sale).map(x => {
+    const share = (worn[x.name] || 0) / t.n, guide = (GUIDE[x.name] || []).filter(([a, b]) => a <= t.max && b >= t.min), patch = patchNames.has(x.name);
+    // La demande d'abord (portés, guides), puis ce que la FM peut apporter.
+    const want = share + (guide.length ? 0.06 : 0) + (patch ? 0.03 : 0) + 0.01, gain = (1.25 - x.d.d) * (x.kind === 'jet' ? 0.5 + Math.min(1, x.span / 60) / 2 : 0.4);
+    return { ...x, share, guide, patch, score: want * gain };
+  }).sort((a, b) => b.score - a.score || b.span - a.span);
 }
+const F = { q: '', type: '', diff: '', src: 'prises', kind: '', n: 25 };
+const SRC = { prises: ['Les plus prisés', x => x.share > 0 || x.guide.length], deux: ['Confirmés par deux sources', x => x.share > 0 && x.guide.length], maj: ['Modifiés par la bêta', x => x.patch], tous: ['Tous les items du niveau', () => true] };
+function filtered(i) { const q = flatN(F.q); return pool(i).filter(x => SRC[F.src][1](x) && (!q || flatN(x.name).includes(q)) && (!F.type || x.type === F.type) && (!F.diff || x.d.label === F.diff) && (!F.kind || x.kind === F.kind)); }
 const seen = c => c.t > 0, stale = c => !seen(c) || Date.now() - c.t > 3 * DAY, ago = t => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
 const ranked = () => Object.values(carnet).sort((a, b) => (VERDICT[a.level]?.[2] ?? 3) - (VERDICT[b.level]?.[2] ?? 3) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name));
 const toSurvey = () => Object.values(carnet).filter(stale).sort((a, b) => (a.t || 0) - (b.t || 0) || a.added - b.added);
@@ -39,11 +50,15 @@ function noteStudy() {
 }
 const nextUp = () => toSurvey().find(c => !study || !Market.same(c.name, study.name));
 const pill = c => { const v = VERDICT[c.level]; return !seen(c) ? '<span class="mut">prix à relever</span>' : `<span class="pill ${v?.[1] || ''}">${v?.[0] || '—'}</span>`; };
+const followBtn = n => carnet[n] ? pill(carnet[n]) : `<button data-fol="${esc(n)}">Suivre</button>`;
 function drawIdeas() {
-  tranche = Math.max(0, Math.min(META.tranches.length - 1, tranche | 0)); const t = META.tranches[tranche], sel = selection(t);
+  tranche = Math.max(0, Math.min(META.tranches.length - 1, tranche | 0)); const t = META.tranches[tranche], list = filtered(tranche), sel = list.slice(0, F.n);
   $('tranches').innerHTML = META.tranches.map((x, i) => `<button data-tr="${i}" aria-pressed="${i === tranche}">${x.min === x.max ? x.min : `${x.min} à ${x.max}`}</button>`).join('');
-  $('msrc').textContent = `D'après ${t.n} builds publics récents de DofusRoom, relevés le ${META.date}. L'échantillon est petit : c'est une tendance, pas une vérité.`;
-  $('meta').innerHTML = sel.map(x => { const c = carnet[x.name]; return `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span>${x.guide.length ? `<br><span class="src2">Aussi cité par Guidactik (${esc([...new Set(x.guide.map(g => g[2]))].join(', '))})</span>` : ''}</td><td><div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.round(x.share * 100)} %</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${c ? pill(c) : `<button data-fol="${esc(x.name)}">Suivre</button>`}</td></tr>`; }).join('') || '<tr><td>Pas assez de données pour ce niveau.</td></tr>';
+  $('msrc').textContent = `D'après ${t.n} builds publics récents de DofusRoom (${META.date}) et les guides de Guidactik. ${list.length} item${list.length > 1 ? 's' : ''} pour ces filtres.`;
+  const types = [...new Set(pool(tranche).map(x => x.type))].sort((a, b) => a.localeCompare(b)); if (F.type && !types.includes(F.type)) F.type = '';
+  $('ftype').innerHTML = '<option value="">Tous</option>' + types.map(x => `<option ${x === F.type ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  $('meta').innerHTML = sel.map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span>${x.guide.length ? `<br><span class="src2">Aussi cité par Guidactik (${esc([...new Set(x.guide.map(g => g[2]))].join(', '))})</span>` : ''}${x.patch ? '<br><span class="src2 o">Change dans la bêta</span>' : ''}</td><td>${x.share ? `<div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.max(1, Math.round(x.share * 100))} %` : '<span class="mut">—</span>'}</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${followBtn(x.name)}</td></tr>`).join('') || '<tr><td>Aucun item pour ces filtres.</td></tr>';
+  $('more').hidden = list.length <= F.n; $('more').textContent = `Afficher plus (${list.length - sel.length} restants)`; $('folall').textContent = `Suivre les ${Math.min(10, sel.length)} premiers`; $('folall').disabled = !sel.length;
   const all = ranked(), need = toSurvey();
   $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
@@ -52,13 +67,15 @@ function drawIdeas() {
 }
 $('idees').addEventListener('click', e => {
   const d = e.target.dataset;
-  if (d.tr != null) { tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) unfollow(d.unf); else return;
+  if (d.tr != null) { F.n = 25; tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else if (d.unf) unfollow(d.unf); else return;
   drawIdeas();
 });
-$('folall').onclick = () => { selection(META.tranches[tranche]).forEach(x => follow(x.name)); drawIdeas(); };
+$('folall').onclick = () => { filtered(tranche).slice(0, 10).forEach(x => follow(x.name)); drawIdeas(); };
+$('more').onclick = () => { F.n += 50; drawIdeas(); };
+for (const [id, k] of [['fq', 'q'], ['ftype', 'type'], ['fdiff', 'diff'], ['fsrc', 'src'], ['fkind', 'kind']]) $(id).addEventListener(k === 'q' ? 'input' : 'change', e => { F[k] = e.target.value; F.n = 25; drawIdeas(); });
+$('fsrc').innerHTML = Object.entries(SRC).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('');
 $('survey').onclick = () => { study = null; $('hdv').click(); };
 function drawTips() {
   const best = ranked().filter(c => ['yes', 'maybe'].includes(c.level) && c.budget > 0).slice(0, 3);
   $('tips').innerHTML = best.map(c => `<div class="jr"><span><b>${esc(c.name)}</b> <span class="mut">relevé ${ago(c.t)}</span></span><span style="margin-left:auto">${pill(c)} achat ${fmt(c.floor)}, beau jet ${fmt(c.target)}</span></div>`).join('') || '<p class="mut">Relève les prix de quelques items pour voir ici les plus prometteurs.</p>';
 }
-view('intro');

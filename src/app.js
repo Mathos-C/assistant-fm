@@ -121,7 +121,7 @@ function played() {
 }
 const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / 0.98);
 function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
-const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees'];
+const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
 let flowView = 'intro', path = 'fm';
 function view(v) {
@@ -133,7 +133,7 @@ function view(v) {
   $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${t}</li>`).join('');
   $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
   $('pip').hidden = !['live', 'etude', 'gate', 'prix'].includes(v) || !('documentPictureInPicture' in window);
-  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
+  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
   badge(); pipDraw();
 }
 document.addEventListener('click', e => { const t = e.target.closest?.('[data-tab]')?.dataset.tab; if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });

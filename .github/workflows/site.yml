@@ -23,13 +23,17 @@ jobs:
         if: github.event_name != 'push'
         continue-on-error: true # DofusRoom indisponible : on garde la sélection précédente
         run: python3 tools/meta.py
+      - name: Changements annoncés par la bêta
+        if: github.event_name != 'push'
+        continue-on-error: true
+        run: python3 tools/patch.py
       - run: node --test test/*.test.js
       - name: Enregistrer les données
         if: github.event_name != 'push'
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/data.js src/items.js src/meta.js
+          git add src/data.js src/items.js src/meta.js src/patch.js
           git diff --cached --quiet || { git commit -F maj.txt; git push; }
       - run: node build.js
       - uses: actions/configure-pages@v5

@@ -3,7 +3,7 @@
 import json,re,html,time,sys,datetime,urllib.request,unicodedata
 from collections import Counter
 TRANCHES=[(1,40),(41,70),(71,100),(101,120),(121,140),(141,160),(161,180),(181,199),(200,200)]
-PAGES=int(sys.argv[1]) if len(sys.argv)>1 else 3
+PAGES=int(sys.argv[1]) if len(sys.argv)>1 else 6
 flat=lambda n:re.sub(r'[^a-z0-9]','',unicodedata.normalize('NFD',n.lower()))
 s=open('src/items.js').read(); ITEMS={flat(i[0]):i for i in json.loads(s[s.index('const ITEMS = ')+14:s.index(';\nif')])}
 def page(a,b,o):
@@ -22,7 +22,7 @@ try:
                 if len(it)<5 or it in vus: continue # build vide ou copie identique
                 vus.add(it); c.update(it)
             if len(blocs)<24: break
-        out.append({'min':a,'max':b,'n':len(vus),'items':[[ITEMS[k][0],v] for k,v in sorted(c.items(),key=lambda x:(-x[1],x[0])) if v>=2][:60]})
+        out.append({'min':a,'max':b,'n':len(vus),'items':[[ITEMS[k][0],v] for k,v in sorted(c.items(),key=lambda x:(-x[1],x[0])) if v>=2][:150]})
         print('%d-%d : %d builds, %s'%(a,b,len(vus),', '.join('%s %d'%(i,v) for i,v in out[-1]['items'][:5])))
 except Exception as e: sys.exit('DofusRoom injoignable, on garde les données précédentes : %s'%e)
 if sum(t['n'] for t in out)<100: sys.exit('Trop peu de builds reçus, on garde les données précédentes.')
