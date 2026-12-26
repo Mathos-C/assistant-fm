@@ -39,7 +39,7 @@ function drawBank() {
   $('bank').innerHTML = rows(ALL.filter(r => (!q || Reader.norm(r.name).includes(q) || Reader.norm(r.key).includes(q)) && (!only || !fresh(r.name)))) || '<tr><td>Aucune rune à afficher.</td></tr>'; drawPrices();
 }
 function openGate() { live = false; view('gate'); pricing = true; pseen = null; plast = []; $('gprices').innerHTML = rows(runeList()); drawPrices(); say('Mets à jour les prix des runes de cet item.'); }
-const eye = () => !video ? 'Partage d\'abord l\'écran du jeu dans l\'appli.' : pseen == null ? 'Je cherche l\'HDV runes sur ton écran…' : !pseen ? 'Je ne vois pas la liste de l\'HDV runes. Affiche-la en entier, et place cet overlay à côté, pas dessus.' : `${pseen} rune${pseen > 1 ? 's' : ''} vue${pseen > 1 ? 's' : ''} à l'écran. Fais défiler la liste lentement.`;
+const eye = () => !video ? 'Partage d\'abord l\'écran du jeu dans l\'appli.' : pseen == null ? 'Je cherche l\'HDV runes sur ton écran…' : !pseen ? 'Je ne vois pas la liste de l\'HDV runes. Affiche-la en entier, et place cet overlay à côté, pas dessus.' : `${pseen} prix vus à l'écran. Fais défiler la liste lentement.`;
 function priceCard() {
   const gate = flowView === 'gate' && !$('gate').hidden, list = gate ? toUpdate() : ALL.filter(r => !fresh(r.name));
   return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix · ${esc(server)}</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? 'Lus : ' + esc(plast.join(', ')) : ''}</p></div>`;
