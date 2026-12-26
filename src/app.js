@@ -125,6 +125,10 @@ const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(inve
 function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
 const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'banque', 'suivi'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
+// Réaction de la rune et du verdict : jouée une seule fois, juste après l'événement.
+let fx = '', fxAt = 0, vtitle = '', vAt = 0; const lastW = {};
+const STONE = '<svg viewBox="0 0 128 140" aria-hidden="true"><path class="s1" d="M36 8L92 4L122 52L104 124L44 136L6 78Z"/><path d="M36 8L92 4L78 50L30 58Z" fill="#fff" opacity=".35"/><path d="M78 50L122 52L104 124Z" opacity=".16"/><path d="M72 34L48 76H66L56 108L88 62H69Z" fill="#3a1c0c"/></svg>';
+const stone = () => { const f = Date.now() - fxAt < 900 ? fx : ''; return `<div class="stone ${f === 'EC' ? 'ko' : f ? 'okk' : ''}">${STONE}${f && f !== 'EC' ? '<i></i><i></i><i></i><i></i><i></i><i></i>' : ''}</div>`; };
 let flowView = 'intro', path = 'fm', popping = false;
 // Étapes déjà vues : on peut y revenir, en arrière comme en avant, si leurs données existent encore.
 const reached = new Set(), canGo = v => reached.has(v) && (v === 'bilan' ? !!last && !S : v === 'live' ? !!S?.started : ['setup', 'gate'].includes(v) ? !!S : true);
@@ -137,23 +141,25 @@ function goTo(v) {
 window.addEventListener('popstate', e => { popping = true; try { goTo(e.state?.v || 'intro'); } finally { popping = false; } });
 document.addEventListener('click', e => { const g = e.target.closest?.('[data-go]')?.dataset.go; if (g) goTo(g); });
 function view(v) {
-  const flow = FLOW.includes(v); if (flow) flowView = v;
+  const flow = FLOW.includes(v); if (flow && v !== 'intro') flowView = v;
   studying = v === 'etude'; if (v !== 'gate') pricing = false;
   for (const k of VIEWS) $(k).hidden = k !== v; document.body.dataset.view = v;
-  document.querySelectorAll('nav [data-tab]').forEach(b => { if (b.dataset.tab === (flow ? 'flow' : v)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  const tab = v === 'intro' ? 'intro' : flow ? 'flow' : v, grp = document.querySelector(`nav .sub [data-tab="${tab}"]`)?.parentElement;
+  document.querySelectorAll('nav [data-tab], nav [data-top]').forEach(b => { if (b.dataset.tab === tab || grp && b.dataset.top === grp.id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  document.querySelectorAll('nav .sub').forEach(d => { d.hidden = d !== grp; if (d === grp) d.dataset.last = tab; });
   const st = STEPS.slice(path === 'marche' ? 0 : 1), at = st.findIndex(s => s[0] === v);
   reached.add(v); const prev = st.slice(0, Math.max(0, at)).reverse().find(x => canGo(x[0])), next = st.slice(at + 1).find(x => canGo(x[0]));
   $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = `<li class="prev"><button data-go="${prev ? prev[0] : 'intro'}">← ${prev ? 'Retour' : 'Accueil'}</button></li>` + st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${i !== at && canGo(k) ? `<button class="link" data-go="${k}">${t}</button>` : t}</li>`).join('') + (next ? `<li class="next"><button data-go="${next[0]}">Suivant : ${next[1]} →</button></li>` : '');
   if (!popping && history.state?.v !== v) try { history[history.state ? 'pushState' : 'replaceState']({ v }, ''); } catch { /* sans historique */ }
-  $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
+  if (v === 'intro') drawHome();
   $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'banque'].includes(v) || !('documentPictureInPicture' in window);
   if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'suivi') drawSuivi(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
   badge(); pipDraw();
 }
-document.addEventListener('click', e => { const t = e.target.closest?.('[data-tab]')?.dataset.tab; if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
+document.addEventListener('click', e => { const g = e.target.closest?.('[data-top]')?.dataset.top, t = g ? $(g).dataset.last || $(g).firstElementChild.dataset.tab : e.target.closest?.('[data-tab]')?.dataset.tab; if (t === 'flow' && flowView === 'intro') return $('goFm').click(); if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
 $('goFm').onclick = () => { reached.clear(); path = 'fm'; plan = null; view('scanv'); };
 $('back').onclick = () => { live = true; lastPrint = ''; view('live'); refresh(); };
-$('bnew').onclick = () => view('intro');
+$('bnew').onclick = () => { flowView = 'intro'; view('intro'); };
 // L'overlay montre toujours ce qui se passe : prix, étude ou FM.
 function pipDraw() { if (pip) pip.document.body.innerHTML = pricing ? ($('banque').hidden ? priceCard() : bankCard()) : studying ? studyCard() : S && advice ? cardHtml() : '<div class="adv"><p>En attente.</p></div>'; }
 function cardHtml() {
@@ -165,13 +171,13 @@ function cardHtml() {
     return `<div class="adv ${a.kind}"><div class="big">${esc(a.title)}</div><p>${esc(a.why)}</p>${btn}${w}${foot}</div>`;
   }
   const h = stats[a.odds.level], perso = h && h.n >= 20 ? `<span class="mut">Chez toi : ${Math.round(h.ok / h.n * 100)} % sur ${h.n} essais</span>` : '';
-  return `<div class="adv"><div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div><p>${esc(a.why)}</p><p class="mut">${esc(a.risk)}</p>${w}${foot}</div>`;
+  return `<div class="adv rune">${stone()}<div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div><p>${esc(a.why)}</p><p class="mut">${esc(a.risk)}</p>${w}${foot}</div>`;
 }
 const TYPES = { SC: ['Critique', 'ok'], SN: ['Passée', 'mid'], EC: ['Échec', 'bad'], 'EC?': ['Échec', 'bad'], '?': ['Plusieurs', ''] };
 function bar(l) {
   const top = Math.max(l.max, l.val, l.target, 1), p = v => Math.max(0, v) / top * 100, over = l.val > l.max;
   const tag = !l.max ? 'exo' : over ? 'over' : l.role === 'sacrifier' ? 'à sacrifier' : '';
-  return `<div class="stat ${l.role}"><div class="sl"><b>${esc(l.key)}</b>${tag ? `<em>${tag}</em>` : ''}<span>${l.val}<small> / ${l.max || '—'}</small></span></div><div class="bar"><i class="${over ? 'ov' : l.val >= l.target ? 'full' : ''}" style="width:${p(l.val)}%"></i>${l.role === 'garder' ? `<u style="left:${p(l.target)}%" title="Visé : ${l.target}"></u>` : ''}</div></div>`;
+  return `<div class="stat ${l.role}"><div class="sl"><b>${esc(l.key)}</b>${tag ? `<em>${tag}</em>` : ''}<span>${l.val}<small> / ${l.max || '—'}</small></span></div><div class="bar"><i class="${over ? 'ov' : l.val >= l.target ? 'full' : ''}" style="--w0:${lastW[l.key] ?? p(l.val)}%;width:${lastW[l.key] = p(l.val)}%"></i>${l.role === 'garder' ? `<u style="left:${p(l.target)}%" title="Visé : ${l.target}"></u>` : ''}</div></div>`;
 }
 function draw() {
   const h = cardHtml(); $('adv').innerHTML = h; pipDraw();
@@ -209,6 +215,7 @@ function apply(r) {
     if (tries.length > 20000) tries.shift(); save('tries', tries);
   }
   const ch = [...ev.gains.map(g => `+${g.n} ${g.key}`), ...ev.losses.map(g => `−${g.n} ${g.key}`), ev.dRel ? `reliquat ${ev.dRel > 0 ? '+' : '−'}${Math.abs(ev.dRel)}` : ''].filter(Boolean).join(', ');
+  fx = ev.type; fxAt = Date.now(); setTimeout(() => { if (Date.now() - fxAt > 850) pipDraw(); }, 950);
   S.count[ev.type] = (S.count[ev.type] || 0) + (ev.rune ? 1 : Math.max(1, n || 1));
   S.journal.push({ type: ev.type, txt: `${note} : ${ch}` }); S.spent += cost; S.lines = after; S.reliquat = r.reliquat; refresh();
 }
@@ -241,13 +248,13 @@ $('pip').onclick = async () => {
   if (!pricing && video) { if (!$('prix').hidden) $('pscan').click(); if (!$('banque').hidden) $('bscanp').click(); }
   if (pip) return pip.focus();
   pip = await documentPictureInPicture.requestWindow({ width: 380, height: 330 });
-  pip.document.addEventListener('click', act); pip.document.head.append($('css').cloneNode(true)); pip.document.body.className = 'pip'; pip.addEventListener('pagehide', () => { pip = null; }); pipDraw();
+  pip.document.addEventListener('click', act); pip.document.head.append($('css').cloneNode(true)); pip.document.body.className = 'pip' + (document.body.classList.contains('calm') ? ' calm' : ''); pip.addEventListener('pagehide', () => { pip = null; }); pipDraw();
 };
 
 // ---------- Étude de marché ----------
 let touring = false; // vrai seulement pendant la tournée du carnet
 $('hdv').onclick = () => { reached.clear(); touring = false; path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
-$('mquit').onclick = () => view('intro');
+$('mquit').onclick = () => { flowView = 'intro'; view('intro'); };
 $('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
 $('muse').onclick = () => {
@@ -286,7 +293,8 @@ const k0 = n => n == null ? '—' : fmt(n);
 function studyCard() {
   const a = assessStudy();
   const n = study ? study.offers.filter(o => o.jet).length : 0;
-  return `<div class="adv ${a.level}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
+  if (a.title !== vtitle) { vtitle = a.title; vAt = Date.now(); }
+  return `<div class="adv ${a.level} ${Date.now() - vAt < 600 ? 'pop' : ''}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
   <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>${a.make ? 'À fabriquer' : 'Médian vendu'}</span><b>${k0(a.make ? a.buy : study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
   ${a.target ? `<div class="foot"><div><span>${a.strat ? 'Affiché dès' : 'Beau jet dès'}</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${touring && nextUp() ? `<p class="mut">Prochain item de ton carnet à étudier : <b>${esc(nextUp().name)}</b></p>` : ''}</div>`;
 }

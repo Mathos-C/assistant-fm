@@ -16,11 +16,11 @@ const { chromium } = require('playwright'), fs = require('fs'), path = require('
   await p.evaluate(() => { for (const o of study.offers.slice(1, 4)) o.jet = study.offers[0].jet; drawStudy(); }); await p.waitForTimeout(2500);
   console.log(await p.innerText('#etude')); await p.screenshot({ path: process.argv[2] + '/hdv.png' });
   const cn = await p.evaluate(() => Object.values(carnet)[0]); if (cn?.name !== 'Dagues de Boisaille' || cn.median !== 2255 || cn.level !== 'no' || !cn.t) throw Error('carnet : ' + JSON.stringify(cn)); console.log('ok carnet rempli', cn.floor, cn.title);
-  await p.click('[data-tab=idees]'); await p.click('#folall'); if (!/10 items/.test(await p.innerText('#cneed'))) throw Error(await p.innerText('#cneed'));
+  await p.click('[data-top=gtrouver]'); await p.click('nav [data-tab=idees]'); await p.click('#folall'); if (!/10 items/.test(await p.innerText('#cneed'))) throw Error(await p.innerText('#cneed'));
   await p.evaluate(() => { const f = (n, o) => Object.assign(carnet[n] || (follow(n), carnet[n]), { t: Date.now(), ...o }); const s = filtered(tranche); f(s[0].name, { level: 'yes', floor: 80000, target: 210000, budget: 88000, perDay: 26 }); f(s[1].name, { level: 'maybe', floor: 45000, target: 90000, budget: 30000, perDay: 14 }); drawIdeas(); });
   await p.setViewportSize({ width: 1080, height: 900 }); await p.screenshot({ path: process.argv[2] + '/idees.png', fullPage: true });
   await p.click('[data-tr="1"]'); console.log('41-70 :', (await p.evaluate(() => filtered(1).slice(0, 12).map(x => `${x.name} ${Math.round(x.share * 100)}% ${x.kind} ${x.d.label}`))).join(' | '));
-  await p.click('[data-tab=dash]'); if (!/210/.test(await p.innerText('#tips'))) throw Error('pistes absentes'); console.log('ok pistes');
-  await p.click('[data-tab=idees]'); await p.click('#survey'); await p.waitForTimeout(300); const v = await p.innerText('#verdict'); if (!/Prochain item de ton carnet/.test(v)) throw Error('pas de prochain item : ' + v); console.log('ok prochain item proposé');
+  await p.click('nav [data-tab=dash]'); if (!/210/.test(await p.innerText('#tips'))) throw Error('pistes absentes'); console.log('ok pistes');
+  await p.click('[data-top=gtrouver]'); await p.click('nav [data-tab=idees]'); await p.click('#survey'); await p.waitForTimeout(300); const v = await p.innerText('#verdict'); if (!/Prochain item de ton carnet/.test(v)) throw Error('pas de prochain item : ' + v); console.log('ok prochain item proposé');
   await p.evaluate(() => { study = studies['Dagues de Boisaille']; drawStudy(); }); await p.click('#muse'); console.log(await p.textContent('#status'), JSON.stringify(await p.evaluate(() => plan)), 'erreurs', errs); await b.close(); process.exit(errs.length ? 1 : 0);
 })().catch(e => { console.log('FAIL', e.message.slice(0, 400), e.stack.match(/etude.js:\d+/)?.[0]); process.exit(1); });

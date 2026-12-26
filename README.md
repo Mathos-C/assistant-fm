@@ -10,5 +10,7 @@ Aide à la forgemagie pour Dofus Unity : lecture de l'écran, conseils rune par 
 
 Projet de fan, sans lien avec Ankama.
 
+Polices : Lilita One et Nunito Sans (licence SIL Open Font).
+
 Construire : `npm ci --ignore-scripts && node build.js`, puis ouvrir `dist/index.html`.
 Tests : `node --test test/*.test.js` (les autres scripts de `test/` demandent des captures d'écran, non publiées).

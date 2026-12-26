@@ -30,4 +30,3 @@ function drawMine() {
   $('mmine').innerHTML = estHtml(estimate(mine.name, mine.jet), inv(mine)); $('mbil').hidden = last !== mine;
 }
 $('mbil').onclick = () => { view('bilan'); drawBilan(); };
-view('intro');

@@ -7,7 +7,7 @@ const { chromium } = require('playwright'), fs = require('fs'), path = require('
       const o = Math.round(off) % 604; g.drawImage(i, 735, 135 + o, 490, 604 - o, 1035, 335, 490, 604 - o); if (o) g.drawImage(i, 735, 135, 490, o, 1035, 939 - o, 490, o);
       if (cache) { g.fillStyle = '#2a2947'; g.fillRect(1000, 230, 500, 400); } }, 100);
     navigator.mediaDevices.getDisplayMedia = async () => c.captureStream(10); }, 'data:image/webp;base64,' + fs.readFileSync('test/r11.webp').toString('base64'));
-  await p.click('#cap'); await p.waitForFunction(() => /prête/.test(document.querySelector('#status').textContent)); await p.click('[data-tab=prix]'); await p.click('#pip');
+  await p.click('#cap'); await p.waitForFunction(() => /prête/.test(document.querySelector('#status').textContent)); await p.click('[data-top=gprix]'); await p.click('nav [data-tab=prix]'); await p.click('#pip');
   await p.waitForFunction(() => pip && /Je ne vois pas/.test(pip.document.body.innerText), null, { timeout: 12000 }); console.log('ok overlay posé sur la liste : l\'appli le signale');
   await p.evaluate(() => { cache = false; setInterval(() => { off += 4; }, 100); }); const t = Date.now(); // environ une demi-rune par seconde
   await p.waitForFunction(() => ['Age', 'Cha', 'Cri', 'Do', 'Do Air', 'Do Cri', 'Do Eau', 'Do Feu'].every(n => prices[n]), null, { timeout: 22000 }); console.log('ok 8 runes lues en défilant,', Date.now() - t, 'ms');
