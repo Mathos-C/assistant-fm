@@ -32,3 +32,11 @@ t('noms de l\'HDV : exacts, petite erreur, coupés, inconnus', () => {
   A.equal(M.findName('Gelée Bleuet'), 'Gelée Bleuet'); A.equal(M.findName('Bec de Zéphyveme'), null); A.equal(M.findName('Queue de Chapardan'), 'Queue de Chapardam'); A.equal(M.findName('Rune Pa Vi'), 'Rune Pa Vi'); A.equal(M.findName('Corne de Boufmouth de g...'), 'Corne de Boufmouth de guerre'); A.equal(M.findName('Marteau à bidules inconnu'), null);
   let bad = 0; for (const n of RECETTES.ing) if (M.findName(n) !== n) bad++; A.ok(bad <= 3, bad + ' noms confondus');
 });
+t('défilement : offres réunies sans doublon, jets gardés', () => {
+  const f = p => ({ lot: 1, price: p, unit: p }), all = [33498, 33499, 33994, 35000, 35000, 35000, 35000, 38000, 39000, 40000, 43999, 45000, 49999, 54999].map(f); let L = [];
+  for (let i = 0; i <= 6; i += 2) { const m = M.mergeOffers(L, all.slice(i, i + 8)); L = m.list; if (i === 0) m.at[0].jet = 'bas'; if (i === 6) m.at[7].jet = 'haut'; }
+  A.deepEqual(L.map(o => o.price), all.map(o => o.price)); A.equal(L[0].jet, 'bas'); A.equal(L[13].jet, 'haut');
+  L = M.mergeOffers(L, all.slice(0, 8)).list; A.equal(L.length, 14); // retour en haut
+  const saut = M.mergeOffers(all.slice(0, 5), all.slice(9, 14)); A.equal(saut.list.length, 10); // défilement brusque
+  const vendu = M.mergeOffers(all.slice(0, 8), all.slice(0, 8).filter((_, i) => i !== 1)); A.equal(vendu.list.length, 8);
+});

@@ -48,6 +48,7 @@ function openCraft(n) { craftSel = n; save('craftSel', n); view('craft'); }
 $('craft').addEventListener('click', e => { const n = e.target.dataset.craft; if (n) { craftSel = n; save('craftSel', n); drawCraft(); } });
 $('craft').addEventListener('change', e => { const n = e.target.dataset.res; if (n) setRes(n, +e.target.value, 'main'); if (n || e.target.dataset.p) setTimeout(drawCraft); });
 $('cflist').innerHTML = ITEMS.filter(i => RECETTES.r[i[0]]).map(i => `<option value="${esc(i[0])}">`).join('');
+$('cflist2').innerHTML = ITEMS.map(i => `<option value="${esc(i[0])}">`).join('');
 $('cfq').onchange = e => { const i = itemIndex[flatN(e.target.value)]; if (i && recipe(i[0])) { craftSel = i[0]; save('craftSel', craftSel); e.target.value = ''; drawCraft(); } else if (e.target.value) say('Item introuvable, ou sans recette.'); };
 $('cfscan').onclick = () => { if (!pricing && !video) return say('Partage d\'abord l\'écran du jeu.'); pricing = !pricing; pseen = null; plast = []; say(pricing ? 'Cherche les ressources dans l\'HDV : leur prix moyen est noté dès qu\'il s\'affiche.' : 'Lecture des prix arrêtée.'); drawCraft(); pipDraw(); };
 function craftCard() {

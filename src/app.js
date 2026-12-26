@@ -123,14 +123,23 @@ const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(inve
 function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
 const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'craft', 'banque'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
-let flowView = 'intro', path = 'fm';
+let flowView = 'intro', path = 'fm', popping = false;
+// Revenir à une étape sans rien perdre : bouton Retour, étapes cliquables et bouton Précédent du navigateur.
+function goTo(v) {
+  if (['setup', 'gate', 'live'].includes(v) && !S || v === 'live' && !S?.started || v === 'bilan') v = 'intro';
+  if (v === 'etude') { path = 'marche'; view('etude'); drawStudy(); say('Étude reprise.'); }
+  else if (v === 'setup') { live = false; showSetup(); } else if (v === 'gate') openGate(); else if (v === 'live') $('back').click(); else view(v);
+}
+window.addEventListener('popstate', e => { popping = true; try { goTo(e.state?.v || 'intro'); } finally { popping = false; } });
+document.addEventListener('click', e => { const g = e.target.closest?.('[data-go]')?.dataset.go; if (g) goTo(g); });
 function view(v) {
   const flow = FLOW.includes(v); if (flow) flowView = v;
   studying = v === 'etude'; if (v !== 'gate') pricing = false;
   for (const k of VIEWS) $(k).hidden = k !== v; document.body.dataset.view = v;
   document.querySelectorAll('nav [data-tab]').forEach(b => { if (b.dataset.tab === (flow ? 'flow' : v)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   const st = STEPS.slice(path === 'marche' ? 0 : 1), at = st.findIndex(s => s[0] === v);
-  $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${t}</li>`).join('');
+  $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = `<li class="prev"><button data-go="${at > 0 && v !== 'bilan' ? st[at - 1][0] : 'intro'}">← ${at > 0 && v !== 'bilan' ? 'Retour' : 'Accueil'}</button></li>` + st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${i < at && v !== 'bilan' ? `<button class="link" data-go="${k}">${t}</button>` : t}</li>`).join('');
+  if (!popping && history.state?.v !== v) try { history[history.state ? 'pushState' : 'replaceState']({ v }, ''); } catch { /* sans historique */ }
   $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
   $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'craft'].includes(v) || !('documentPictureInPicture' in window);
   if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'craft') drawCraft(); if (v === 'banque') drawBanque(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
@@ -232,35 +241,36 @@ $('pip').onclick = async () => {
 // ---------- Étude de marché ----------
 $('hdv').onclick = () => { path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
 $('mquit').onclick = () => view('intro');
+$('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
 $('muse').onclick = () => {
   const a = assessStudy(); plan = { cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0 };
   view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} ». Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
 };
+// Un jet est accepté si toutes les stats de l'item sont lues, même quand l'infobulle contient d'autres lignes.
+function goodJet(tip, tpl) { return tpl?.length ? tpl.filter(t => tip.stats.some(s => s.key === t.key)).length >= Math.max(1, tpl.length - (tip.bad.length ? 0 : 2)) : !tip.bad.length; }
 function getStudy(name) {
   let s = Object.values(studies).find(s => Market.same(s.name, name));
-  if (!s) { s = { id: name, name, tpl: null, offers: [], jets: [], sales: null, days: {} }; studies[name] = s; }
+  if (!s) { const it = itemIndex[flatN(name)]; s = { id: name, name, tpl: it ? it[2].map(([k, min, max]) => ({ key: statKeys[k], min, max })) : null, offers: [], jets: [], sales: null, days: {} }; studies[name] = s; }
   return s;
 }
 function absorb(r) {
   absorbPrices(r);
-  const name = r.name || r.salesName || r.tip?.name; if (!name || name.length < 3) return false;
+  let name = r.name || r.salesName || r.tip?.name;
+  if (r.offers?.length && !name) { // titre illisible : on garde l'item choisi à la main, ou celui dont on reconnaît les offres
+    if (study && (study.forced || r.offers.some(o => study.offers.some(p => p.price === o.price && p.lot === o.lot)))) name = study.name; else say('Nom de l\'item non reconnu : choisis-le dans « Mauvais item ? ».');
+  }
+  if (!name || name.length < 3 || /^niv/i.test(name)) return false;
   if (/^rune /i.test(name)) return false;
   const s = study = getStudy(name);
   if (r.offers?.length) {
-    // La liste vient de l'écran. Les jets déjà lus restent, même si on fait défiler les offres.
-    const old = s.offers, used = new Set(), eq = (p, o) => p.jet && p.price === o.price && p.lot === o.lot;
-    const cur = r.offers.map((o, i) => {
-      let j = old[i] && eq(old[i], o) ? i : -1;
-      if (j < 0 && r.offers.filter(x => x.price === o.price && x.lot === o.lot).length === 1) j = old.findIndex((p, k) => !used.has(k) && eq(p, o));
-      if (j >= 0) used.add(j); return { lot: o.lot, price: o.price, unit: o.unit, jet: old[j]?.jet };
-    });
-    s.offers = cur.concat(old.filter((p, k) => p.jet && !used.has(k)));
+    // Une offre compte dès qu'elle est lue deux fois de suite, ou survolée : pas de fausse ligne pendant le défilement.
+    const id = o => o.lot + ':' + o.price, known = new Set([...s.offers.map(id), ...(s.last || [])]), hov = r.offers[r.hover]; s.last = r.offers.map(id);
+    const cur = r.offers.filter(o => known.has(id(o)) || o === hov || !s.offers.length && !s.first); s.first = true;
+    const m = Market.mergeOffers(s.offers, cur.map(({ lot, price, unit }) => ({ lot, price, unit }))); s.offers = m.list;
+    if (hov && r.tip && !r.tip.range && (!r.tip.name || Market.same(r.tip.name, s.name)) && goodJet(r.tip, s.tpl)) m.at[cur.indexOf(hov)].jet = r.tip.stats.map(({ key, val }) => ({ key, val }));
   }
-  if (r.tip && Market.same(r.tip.name, s.name) && !r.tip.bad.length) {
-    if (r.tip.range) s.tpl = r.tip.stats.map(({ key, min, max }) => ({ key, min, max }));
-    else if (r.hover >= 0 && s.offers[r.hover]) s.offers[r.hover].jet = r.tip.stats.map(({ key, val }) => ({ key, val }));
-  }
+  if (r.tip?.range && !r.tip.bad.length && Market.same(r.tip.name, s.name) && !itemIndex[flatN(s.name)]) s.tpl = r.tip.stats.map(({ key, min, max }) => ({ key, min, max }));
   if (r.sales && (!r.salesName || Market.same(r.salesName, s.name))) { s.sales = r.sales; if (r.day) s.days[r.day.date] = r.day; }
   return true;
 }
@@ -277,14 +287,17 @@ function drawStudy() {
   const a = assessStudy(), h = studyCard();
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
-  $('mname').textContent = study?.name || 'Aucun item lu'; $('muse').disabled = !study?.offers.length;
+  $('mname').textContent = study?.name || 'Aucun item lu'; if (document.activeElement !== $('mfix')) $('mfix').value = ''; $('muse').disabled = !study?.offers.length;
   $('moffers').innerHTML = (study?.offers || []).map(o => { const q = o.jet && study.tpl ? Market.quality(o.jet, study.tpl) : null; return `<tr><td><b>${fmt(o.unit)}</b></td><td>${o.lot}</td><td>${o.jet ? `${q ? `<b>${Math.round(q.q * 100)} %</b> ` : ''}<span class="mut">${esc(o.jet.map(j => j.val + ' ' + j.key).join(', '))}${q?.special.length ? ' · ' + esc(q.special.join(', ')) : ''}</span>` : '<span class="mut">à survoler</span>'}</td></tr>`; }).join('');
   const days = Object.values(study?.days || {}).sort((a, b) => a.date.slice(3).localeCompare(b.date.slice(3)) || a.date.localeCompare(b.date)); $('mdaysc').hidden = !days.length;
   $('mdays').innerHTML = days.map(d => `<tr><td>${esc(d.date)}</td><td>${fmt(d.price)}</td><td>${fmt(d.sold)}</td></tr>`).join('');
 }
+let lotAt = null, sturn = 0;
 async function studyTick() {
   if (!studying || pricing || busy || !video) return; busy = true;
-  try { const f = frame(); if (!f) return; const r = await Market.read(f, f.width, f.height); if (studying && absorb(r)) { noteStudy(); drawStudy(); } }
+  try { const f = frame(); if (!f) return; let r = null; // Lecture rapide des offres, avec une lecture complète de temps en temps (cours du marché, autre item).
+    if (lotAt && lotAt.W === f.width && sturn++ % 4) r = await Market.quick(f, lotAt, f.width, f.height);
+    if (!r || !r.name) { r = await Market.read(f, f.width, f.height); lotAt = r.offers?.length ? r.lotAt : null; } if (studying && absorb(r)) { noteStudy(); drawStudy(); } }
   catch (e) { say('Erreur de lecture : ' + e.message); } finally { busy = false; }
 }
 setInterval(studyTick, 300);

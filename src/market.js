@@ -3,6 +3,18 @@ const Market = (() => {
   const W = k => STATS[k].w, digits = t => { const d = (t || '').replace(/\D/g, ''); return d ? +d : null; };
   const same = (a, b) => { const x = Reader.norm(a), y = Reader.norm(b); return x === y || Reader.dist(x, y) <= Math.max(1, Math.floor(x.length / 8)); };
 
+  // Réunit ce qu'on voit maintenant et ce qu'on a déjà vu en faisant défiler, sans compter deux fois une offre.
+  function mergeOffers(old, cur) {
+    const eq = (a, b) => a.price === b.price && a.lot === b.lot, n = old.length, m = cur.length; let best = null;
+    for (let s = -m + 1; s < n; s++) { let ov = 0, ok = true; for (let i = 0; i < m && ok; i++) { const o = old[i + s]; if (o) eq(o, cur[i]) ? ov++ : ok = false; } if (ok && ov && (!best || ov > best.ov)) best = { s, ov }; }
+    if (best && (best.ov >= 2 || m < 3 || n < 3)) {
+      const at = cur.map((o, i) => old[i + best.s] || { ...o }); const list = best.s < 0 ? [...at.slice(0, -best.s), ...old] : [...old, ...at.slice(Math.max(0, n - best.s))]; return { list, at };
+    }
+    // Pas de raccord net (défilement trop rapide, offre vendue) : on complète offre par offre.
+    const list = [...old], used = new Set(), at = cur.map(o => { let j = list.findIndex((x, k) => !used.has(k) && eq(x, o)); if (j < 0) j = list.push({ ...o }) - 1; used.add(j); return list[j]; });
+    return { list: list.sort((a, b) => a.lot - b.lot || a.price - b.price), at };
+  }
+
   // ---------- Verdict (calcul pur) ----------
   // Qualité d'un jet, de 0 (tout au min) à 1 (tout au max), pondérée par le poids des stats.
   function quality(jet, tpl) {
@@ -19,9 +31,9 @@ const Market = (() => {
     // On FM un exemplaire à la fois : les lots ne servent de référence qu'à défaut d'offre à l'unité.
     const singles = all.filter(o => o.lot === 1), lots = all.filter(o => o.lot > 1), offers = singles.length ? singles : all;
     const todo = [], notes = [];
-    if (!tpl?.length) todo.push('Survole l\'item dans la liste de l\'HDV pour lire ses min/max (ou maintiens Ctrl sur une offre).');
+    if (!tpl?.length) todo.push('Ouvre un item dans l\'HDV, ou choisis son nom ci-dessous s\'il n\'est pas reconnu.');
     if (!offers.length) todo.push('Ouvre l\'item pour afficher ses offres.');
-    else if (offers.filter(o => o.jet).length < Math.min(3, offers.length)) todo.push('Survole au moins 3 offres, deux ou trois secondes chacune, dont des moins chères et des plus chères.');
+    else if (offers.filter(o => o.jet).length < Math.min(3, offers.length)) todo.push('Survole au moins 3 offres, une à deux secondes chacune : des moins chères, puis fais défiler la liste et survole aussi des plus chères.');
     if (!sales) todo.push('Ouvre le « Cours du marché » (l\'icône de courbe) sur 30 jours.');
     const perDay = sales ? sales.sold / sales.days : null, floor = offers.length ? Math.min(...offers.map(o => o.unit)) : null;
     const rated = tpl?.length ? offers.filter(o => o.jet).map(o => ({ ...o, ...quality(o.jet, tpl) })) : [];
@@ -86,46 +98,67 @@ const Market = (() => {
     }
     return out;
   }
+  const cutter = (src, U) => (x, y, w, h, line, noY) => Reader.crop(src, x, y, w, h, 2.6 / U, line, noY);
+  const cleanT = t => t.replace(/[^A-Za-zÀ-ÿ0-9'’" -]/g, '').trim();
+  async function titleAt(src, U, x, y, w = 330) { return cleanT((await Reader.ocr(cutter(src, U)(x - 5 * U, y - 13 * U, w * U, 26 * U), 7)).text); }
+  const wordsOf = (lines, z, dx = 0, dy = 0) => lines.map(l => ({ t: l.text.trim(), x: l.bbox.x0 / z + dx, y: (l.bbox.y0 + l.bbox.y1) / 2 / z + dy, words: l.words.map(w => ({ t: w.text, n: Reader.norm(w.text), x: w.bbox.x0 / z + dx, y: (w.bbox.y0 + w.bbox.y1) / 2 / z + dy })) }));
+  const flatWords = L => L.flatMap(l => l.words.map((w, i) => ({ ...w, next: l.words[i + 1]?.n || '' })));
+
+  // Panneau des offres, à partir de la position de « Lot ».
+  async function readOffers(src, lot, U, H0) {
+    const cut = cutter(src, U), top = lot.y + 14 * U, h = Math.min(H0 - top, 700 * U), k = 2.6 / U, mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k, out = { offers: [] };
+    const lots = await Reader.ocr(cut(lot.x + 4 * U, top, 46 * U, h, true), 6, '01 '), pr = await Reader.ocr(cut(lot.x + 100 * U, top, 134 * U, h, true, true), 6, '0123456789 ');
+    const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 1; g.canvas.height = Math.ceil(h);
+    g.drawImage(src, lot.x + 92 * U, top, 12 * U, h, 0, 0, 1, g.canvas.height); const px = g.getImageData(0, 0, 1, g.canvas.height).data;
+    const hs = pr.lines.map(l => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b), hm = hs[hs.length >> 1] || 0;
+    for (const l of pr.lines) {
+      const y = mid(l), price = digits(l.text), m = lots.lines.find(o => Math.abs(mid(o) - y) < 12 * U), n = m && digits(m.text);
+      if (!price || ![1, 10, 100, 1000].includes(n) || l.bbox.y1 - l.bbox.y0 < hm * 0.75) continue; // ligne coupée par le défilement
+      const i = Math.round(y) * 4; out.offers.push({ lot: n, price, unit: price / n, lum: px[i] + px[i + 1] + px[i + 2] });
+    }
+    const s = out.offers.map(o => o.lum).sort((a, b) => a - b), med = s[s.length >> 1]; out.hover = out.offers.findIndex(o => o.lum > med + 45);
+    // Le nom est plus ou moins haut selon l'item : on garde la hauteur où on lit un item connu.
+    for (const dy of [118, 136, 127, 145, 154, 109, 100, 172]) { const t = await titleAt(src, U, lot.x + 24 * U, lot.y - dy * U), n = t.length > 2 && !/^niv/i.test(t) && findName(t); if (n) { out.name = n; break; } }
+    return out;
+  }
+  // Infobulle : titre « EFFETS » seul, fermée par le titre suivant (CONDITIONS, POIDS…).
+  async function readTip(src, L, U) {
+    const words = flatWords(L);
+    for (const e of words.filter(w => /^EFFETS?$/.test(w.t) && !/^de?$/.test(w.next))) {
+      const end = L.filter(l => l.y > e.y + 10 * U && Math.abs(l.x - e.x) < 16 * U && /^[A-ZÀ-Ü' ]{5,}/.test(l.t)).sort((a, b) => a.y - b.y)[0];
+      const lv = words.filter(w => /^niveau/.test(w.n) && w.y < e.y && w.x > e.x && w.x - e.x < 160 * U).sort((a, b) => b.y - a.y)[0]; if (!lv) continue;
+      const top = e.y + 16 * U, h = (end ? end.y - 14 * U : e.y + 420 * U) - top; if (h < 15 * U) continue;
+      const r = await Reader.ocr(cutter(src, U)(e.x + 38 * U, top, 300 * U, h), 6), stats = [], bad = []; let range = false;
+      for (const l of r.lines) {
+        const m = (Reader.CHASSE.test(l.text) ? '1 Arme de chasse' : l.text.trim()).match(/(-?\d+)\s*(?:[àa]\s*(-?\d+))?\s*(%?)\s*([^\d]{2,})/); if (!m) { if (/[A-Za-z]{4}/.test(l.text)) bad.push(l.text.trim()); continue; }
+        const key = Reader.matchStat(m[3] + m[4]); if (!key) { bad.push(l.text.trim()); continue; }
+        if (m[2]) range = true; if (!stats.some(s => s.key === key)) stats.push({ key, val: +m[1], min: +m[1], max: +(m[2] ?? m[1]) });
+      }
+      if (!stats.length) continue;
+      let name = ''; for (const dy of [20, 38, 29, 11]) { const t = await titleAt(src, U, lv.x, lv.y - dy * U, 260), n = t.length > 2 && !/^niv/i.test(t) && findName(t); if (n) { name = n; break; } }
+      return { name, stats, range, bad };
+    }
+    return null;
+  }
+  // Lecture rapide pendant qu'on survole ou défile : le panneau connu et la zone d'à côté.
+  async function quick(src, at, W0, H0) {
+    const U = at.U, out = await readOffers(src, at, U, H0); if (!out.offers.length) return null; out.lotAt = at;
+    const z = 1.3 / U; for (const x of [at.x + 340 * U, at.x - 480 * U]) {
+      const x0 = Math.max(0, x), w = Math.min(W0 - x0, 470 * U + (x - x0)); if (w < 200 * U) continue;
+      const c = document.createElement('canvas'); c.width = Math.round(w); c.height = H0; c.getContext('2d').drawImage(src, x0, 0, w, H0, 0, 0, c.width, H0);
+      const { lines } = await Reader.ocr(Reader.screen(c, c.width, H0, z), 11); out.tip = await readTip(src, wordsOf(lines, z, x0), U); if (out.tip) break;
+    }
+    return out;
+  }
   async function read(src, W0, H0) {
     const z = Math.max(1, Math.min(2, 3200 / W0)), full = await Reader.ocr(Reader.screen(src, W0, H0, z), 11), U = H0 / 1440, out = {};
-    const L = full.lines.map(l => ({ t: l.text.trim(), x: l.bbox.x0 / z, y: (l.bbox.y0 + l.bbox.y1) / 2 / z, words: l.words.map(w => ({ t: w.text, n: Reader.norm(w.text), x: w.bbox.x0 / z, y: (w.bbox.y0 + w.bbox.y1) / 2 / z })) }));
-    const words = L.flatMap(l => l.words.map((w, i) => ({ ...w, next: l.words[i + 1]?.n || '' })));
-    const cut = (x, y, w, h, line, noY) => Reader.crop(src, x, y, w, h, 2.6 / U, line, noY);
-    const title = async (x, y, w = 330) => (await Reader.ocr(cut(x - 5 * U, y - 13 * U, w * U, 26 * U), 7)).text.replace(/[^A-Za-zÀ-ÿ0-9'’ -]/g, '').trim();
-
+    const L = wordsOf(full.lines, z), words = flatWords(L), cut = cutter(src, U), title = (x, y, w) => titleAt(src, U, x, y, w);
     const nom = words.find(w => w.n === 'nom' && words.some(p => /^niveau/.test(p.n) && Math.abs(p.y - w.y) < 9 * U && p.x - w.x > 150 * U && p.x - w.x < 290 * U));
     if (nom) { out.listAt = { x: nom.x, y: nom.y, U, H: H0, W: W0 }; out.list = await readList(src, out.listAt); }
     // Panneau des offres : en-tête « Lot … Prix »
     const lot = words.find(w => w.n === 'lot' && words.some(p => p.n === 'prix' && Math.abs(p.y - w.y) < 9 * U && p.x - w.x > 150 * U && p.x - w.x < 290 * U));
-    if (lot) {
-      const top = lot.y + 14 * U, h = Math.min(H0 - top, 700 * U), k = 2.6 / U, mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k;
-      const lots = await Reader.ocr(cut(lot.x + 4 * U, top, 46 * U, h, true), 6, '01 '), pr = await Reader.ocr(cut(lot.x + 100 * U, top, 134 * U, h, true, true), 6, '0123456789 ');
-      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 1; g.canvas.height = Math.ceil(h);
-      g.drawImage(src, lot.x + 92 * U, top, 12 * U, h, 0, 0, 1, g.canvas.height); const px = g.getImageData(0, 0, 1, g.canvas.height).data;
-      out.offers = [];
-      for (const l of pr.lines) {
-        const y = mid(l), price = digits(l.text), m = lots.lines.find(o => Math.abs(mid(o) - y) < 12 * U), n = m && digits(m.text);
-        if (!price || ![1, 10, 100, 1000].includes(n)) continue;
-        const i = Math.round(y) * 4; out.offers.push({ lot: n, price, unit: price / n, lum: px[i] + px[i + 1] + px[i + 2] });
-      }
-      const s = out.offers.map(o => o.lum).sort((a, b) => a - b), med = s[s.length >> 1];
-      out.hover = out.offers.findIndex(o => o.lum > med + 45); out.name = await title(lot.x + 24 * U, lot.y - 118 * U);
-    }
-    // Infobulle : titre « EFFETS » seul, fermée par « POIDS »
-    for (const e of words.filter(w => /^EFFETS?$/.test(w.t) && !/^de?$/.test(w.next))) {
-      const end = words.filter(w => /^poid/.test(w.n) && Math.abs(w.x - e.x) < 14 * U && w.y > e.y).sort((a, b) => a.y - b.y)[0];
-      const lv = words.filter(w => /^niveau/.test(w.n) && w.y < e.y && w.x > e.x && w.x - e.x < 160 * U).sort((a, b) => b.y - a.y)[0];
-      if (!lv) continue;
-      const top = e.y + 16 * U, h = (end ? end.y - 14 * U : e.y + 300 * U) - top; if (h < 15 * U) continue;
-      const r = await Reader.ocr(cut(e.x + 38 * U, top, 300 * U, h), 6), stats = [], bad = []; let range = false;
-      for (const l of r.lines) {
-        const m = (Reader.CHASSE.test(l.text) ? '1 Arme de chasse' : l.text.trim()).match(/(-?\d+)\s*(?:[àa]\s*(-?\d+))?\s*(%?)\s*([^\d]{2,})/); if (!m) { if (/[A-Za-z]{4}/.test(l.text)) bad.push(l.text.trim()); continue; }
-        const key = Reader.matchStat(m[3] + m[4]); if (!key) { bad.push(l.text.trim()); continue; }
-        if (m[2]) range = true; stats.push({ key, val: +m[1], min: +m[1], max: +(m[2] ?? m[1]) });
-      }
-      if (stats.length) out.tip = { name: await title(lv.x, lv.y - 20 * U, 260), stats, range, bad };
-      break;
-    }
+    if (lot) { Object.assign(out, await readOffers(src, lot, U, H0)); out.lotAt = { x: lot.x, y: lot.y, U, W: W0, H: H0 }; }
+    out.tip = await readTip(src, L, U) || undefined;
     // Cours du marché : onglets « 24 heures / 30 jours / 360 jours »
     const tab = L.find(l => /24\s*heures?/i.test(l.t) && /360/.test(l.t)) || L.find(l => /^24\s*heures?/i.test(l.t));
     if (tab) {
@@ -146,6 +179,6 @@ const Market = (() => {
     }
     return out;
   }
-  return { findName, read, readList, findRune, assess, quality, same };
+  return { findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
 })();
 if (typeof module !== "undefined") module.exports = Market;

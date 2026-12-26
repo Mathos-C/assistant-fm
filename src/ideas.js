@@ -1,5 +1,5 @@
 // ---------- Idées d'items : sélection meta + carnet de prix ----------
-const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
+const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name && !/^niv\b/i.test(c.name)).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
 // Les items suivis sont les mêmes partout ; seuls leurs prix dépendent du serveur.
 function loadCarnet() {
   const mine = cleanCarnet(load('carnet', {}));
