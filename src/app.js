@@ -123,7 +123,7 @@ function played() {
 }
 const invested = () => (S.cost || 0) + S.spent, breakEven = () => Math.ceil(invested() / 0.98);
 function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name && h.srv === server)?.sold || 0 : 0; }
-const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'banque'];
+const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'banque', 'suivi'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
 let flowView = 'intro', path = 'fm', popping = false;
 // Étapes déjà vues : on peut y revenir, en arrière comme en avant, si leurs données existent encore.
@@ -147,7 +147,7 @@ function view(v) {
   if (!popping && history.state?.v !== v) try { history[history.state ? 'pushState' : 'replaceState']({ v }, ''); } catch { /* sans historique */ }
   $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
   $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'banque'].includes(v) || !('documentPictureInPicture' in window);
-  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
+  if (v === 'prix') drawBank(true); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'suivi') drawSuivi(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
   badge(); pipDraw();
 }
 document.addEventListener('click', e => { const t = e.target.closest?.('[data-tab]')?.dataset.tab; if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
@@ -301,6 +301,7 @@ function drawStudy() {
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
   $('mhelp').hidden = !a.target || !a.budget; if (a.target && a.budget) { const left = Math.floor(a.target * 0.98 - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : ${a.strat ? `le prix des runes pour ajouter « ${esc(a.strat.name)} », si aucune ne ratait` : 'le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait'}. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
+  const us = study && usual('item', canon(study.name), 'f'); if (us && us.t !== 'Habituel') $('mtodo').innerHTML += `<p class="warn">La moins chère est ${Math.abs(Math.round(us.r * 100))} % ${us.r < 0 ? 'sous' : 'au-dessus de'} ton prix habituel (${fmt(us.med)}), d'après ton suivi.</p>`;
   $('mname').textContent = study?.name || 'Aucun item lu'; if (document.activeElement !== $('mfix')) $('mfix').value = ''; $('muse').disabled = !study?.offers.length;
   drawMine();
   const kindsAll = new Set(), offs = (study?.offers || []).map((o, i) => { const q = o.jet && study.tpl ? Market.quality(o.jet, study.tpl) : null, g = !o.jet ? 'À survoler' : q?.kinds.length ? Market.groupName(q.kinds) : q?.q >= 0.85 ? 'Beau jet' : 'Jet normal'; kindsAll.add(g); return { o, i, q, g }; });

@@ -46,7 +46,7 @@ function noteStudy() {
   const a = assessStudy(), n = canon(study.name); follow(n); const c = carnet[n];
   Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0, margin: a.margin ?? null, strat: a.strat?.name || '' });
   const day = new Date().toISOString().slice(0, 10), last = c.hist.at(-1); if (last?.[0] === day) c.hist.pop(); c.hist = [...c.hist, [day, Math.round(c.floor), c.median]].slice(-60);
-  save('carnet', carnet); keepMarket(n);
+  save('carnet', carnet); keepMarket(n); note('item', n, { f: a.floor, m: study.sales?.median, v: a.perDay, t: a.target }); noteDays(n, study.days);
 }
 const nextUp = () => toSurvey().find(c => !study || !Market.same(c.name, study.name));
 const pill = c => stPill(statut(c.name));

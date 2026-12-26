@@ -3,7 +3,7 @@ const RES_OLD = 3 * DAY; let res = cleanRes(load('res', {}));
 function cleanRes(o) { return Object.fromEntries(Object.entries(o || {}).filter(([, v]) => Array.isArray(v) && num(v[0]) > 0).map(([k, v]) => [k, [num(v[0]), num(v[1]), ['moyen', 'exact', 'main'].includes(v[2]) ? v[2] : 'moyen']])); }
 function setRes(name, val, src) {
   const o = res[name]; if (src === 'moyen' && o && o[2] !== 'moyen' && Date.now() - o[1] < DAY) return false;
-  if (val > 0) res[name] = [val, Date.now(), src]; else delete res[name]; save('res', res); return true;
+  if (val > 0) { res[name] = [val, Date.now(), src]; if (itemIndex[flatN(name)]) note('item', name, { a: val }); } else delete res[name]; save('res', res); return true;
 }
 const runeOf = n => /^Rune /.test(n) ? Market.findRune(n) : null;
 const recipe = n => { const r = RECETTES.r[n]; return r && { job: RECETTES.jobs[r[0]] || '', level: r[1], ing: r[2].flatMap((v, i) => i % 2 ? [] : [[RECETTES.ing[v], r[2][i + 1]]]) }; };

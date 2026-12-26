@@ -1,6 +1,6 @@
 // ---------- Banque d'items : filtrer par stats, comparer, FM ou briser ----------
-let coefs = load('coefs', {}); const B0 = () => ({ q: '', min: 1, max: 200, stats: {}, cats: [], arms: [], get: [], st: [], set: '', n: 50 }), MAXSEL = 5;
-const B = { ...B0(), tri: 'nom', dir: 1, sel: [], open: load('bopen', ['niv', 'st', 'cat', 'prim']), more: '' };
+let coefs = load('coefs', {}); const B0 = () => ({ q: '', min: 1, max: 200, stats: {}, cats: [], arms: [], get: [], st: [], stuff: [], set: '', n: 50 }), MAXSEL = 5;
+const B = { ...B0(), tri: 'nom', dir: 1, sel: [], open: load('bopen', ['niv', 'st', 'stuff', 'cat', 'prim']), more: '' };
 // Mêmes rubriques, même ordre et mêmes noms que l'Encyclopédie du jeu.
 const el = { Neutre: '#c9c6dc', Terre: '#c98d4d', Feu: '#ff8a5c', Eau: '#6db4ff', Air: '#86e09a' };
 const GROUPS = {
@@ -38,9 +38,14 @@ function verdictOf(x) {
   return { d: Engine.difficulty(x.lines, x.level), b, c, seuil, k, gain, st: statut(x.name) };
 }
 const gainTxt = v => v.gain == null ? '' : `Au coefficient ${v.k} %, tu ${v.gain > 0 ? 'gagnes' : 'perds'} ${fmt(Math.abs(v.gain))} par item.`;
+// « Dans un stuff » : porté dans des builds publics, cité par une source, ou membre d'une panoplie.
+const STUFF = {
+  porte: ['Porté dans un stuff', x => wornBy[x.name]?.s > 0], souvent: ['Souvent porté (5 % et plus)', x => (wornBy[x.name]?.s || 0) >= 0.05],
+  cite: ['Cité par un guide ou mes sources', x => citedBy(x.name).length > 0], pano: ['Fait partie d\'une panoplie', x => !!x.set], aucun: ['Dans aucun stuff connu', x => !wornBy[x.name] && !citedBy(x.name).length],
+};
 const priceOf = x => buyRef(x.name);
 function found() {
-  const q = flatN(B.q), st = Object.entries(B.stats); let L = bank.filter(x => x.level >= B.min && x.level <= B.max && (!q || flatN(x.name).includes(q) || flatN(x.set).includes(q)) && (!B.set || x.set === B.set) && (!B.cats.length || B.cats.includes(catOf(x))) && (!B.arms.length || B.arms.includes(x.type)) && B.get.every(g => g === 'craft' ? recipe(x.name) : x.drop) && (!B.st.length || B.st.includes(statut(x.name)?.k)) && st.every(([k, min]) => x.lines.some(l => l.key === k && l.max >= Math.max(1, min))));
+  const q = flatN(B.q), st = Object.entries(B.stats); let L = bank.filter(x => x.level >= B.min && x.level <= B.max && (!q || flatN(x.name).includes(q) || flatN(x.set).includes(q)) && (!B.set || x.set === B.set) && (!B.cats.length || B.cats.includes(catOf(x))) && (!B.arms.length || B.arms.includes(x.type)) && B.get.every(g => g === 'craft' ? recipe(x.name) : x.drop) && B.stuff.every(k => STUFF[k][1](x)) && (!B.st.length || B.st.includes(statut(x.name)?.k)) && st.every(([k, min]) => x.lines.some(l => l.key === k && l.max >= Math.max(1, min))));
   const val = { nom: null, cat: x => x.type, niveau: x => x.level, prix: x => priceOf(x) || null, porte: x => wornBy[x.name]?.s || 0, seuil: x => verdictOf(x).seuil || null, poids: breakWeight, statut: x => { const i = ST_ORDER.indexOf(statut(x.name)?.k); return i < 0 ? null : i; } }[B.tri] || (B.tri.startsWith('s:') ? x => x.lines.find(l => l.key === B.tri.slice(2))?.max ?? null : null);
   if (!val) return L.sort((a, b) => a.name.localeCompare(b.name, 'fr') * B.dir); const V = new Map(L.map(x => [x, val(x)]));
   return L.sort((a, b) => { const p = V.get(a), r = V.get(b); return p === null || r === null ? (p === null) - (r === null) || a.name.localeCompare(b.name, 'fr') : (typeof p === 'string' ? p.localeCompare(r, 'fr') : p - r) * B.dir || a.name.localeCompare(b.name, 'fr'); });
@@ -64,11 +69,12 @@ function compareHtml(X) {
   ${tr('', x => `<div class="row">${briseBtn(x.name)}${followBtn(x.name)}</div>`)}</tbody></table>`;
 }
 const box = (g, v, t, on, c) => `<label class="ck"><input type="checkbox" data-f="${g}" value="${esc(v)}" ${on ? 'checked' : ''}>${c ? `<i style="background:${c}"></i>` : ''}<span>${esc(t)}</span></label>`;
-const nSel = () => ({ cat: B.cats.length, arm: B.arms.length, get: B.get.length, st: B.st.length, ...Object.fromEntries(Object.entries(GROUPS).map(([k, [, l]]) => [k, l.filter(([s]) => s in B.stats).length])) });
+const nSel = () => ({ cat: B.cats.length, arm: B.arms.length, get: B.get.length, st: B.st.length, stuff: B.stuff.length, ...Object.fromEntries(Object.entries(GROUPS).map(([k, [, l]]) => [k, l.filter(([s]) => s in B.stats).length])) });
 function drawSide() {
   const n = nSel(), grp = (id, t, html) => `<div class="grp"><button class="gh" data-grp="${id}" aria-expanded="${B.open.includes(id)}"><span>${t}${n[id] ? ` <em>${n[id]}</em>` : ''}</span><b aria-hidden="true">${B.open.includes(id) ? '−' : '+'}</b></button>${B.open.includes(id) ? `<div class="gb">${html}</div>` : ''}</div>`;
   $('bside').innerHTML = grp('niv', 'Niveaux', `<div class="row">de <input type="number" min="1" max="200" data-n="min" aria-label="Niveau minimum" value="${B.min}"> à <input type="number" min="1" max="200" data-n="max" aria-label="Niveau maximum" value="${B.max}"></div>`)
     + grp('st', 'Statuts', ST_ORDER.map(k => box('st', k, STATUTS[k][0], B.st.includes(k))).join(''))
+    + grp('stuff', 'Dans un stuff', Object.entries(STUFF).map(([k, [t]]) => box('stuff', k, t, B.stuff.includes(k))).join(''))
     + grp('cat', 'Catégories', CATS.map(c => box('cats', c, c, B.cats.includes(c))).join(''))
     + Object.entries(GROUPS).map(([id, [t, l]]) => grp(id, t, l.map(([k, name, c]) => `<div class="cks">${box('stat', k, name || k, k in B.stats, c)}${k in B.stats ? `<input type="number" data-min="${esc(k)}" aria-label="Minimum ${esc(name || k)}" placeholder="min" value="${B.stats[k] || ''}">` : ''}</div>`).join(''))).join('')
     + grp('arm', 'Catégories d\'armes', ARMS.map(c => box('arms', c, c, B.arms.includes(c))).join(''))
@@ -80,7 +86,7 @@ function drawBanque() {
   const th = (k, t, c = '') => `<th class="${c}"><button class="srt" data-tri="${esc(k)}" aria-label="Trier par ${esc(t)}">${esc(t)}${B.tri === k ? B.dir > 0 ? ' ▲' : ' ▼' : ''}</button></th>`;
   $('bhead').innerHTML = `<tr><th></th>${th('nom', 'Nom')}${th('statut', 'Statut')}${th('cat', 'Catégorie')}${keys.map(k => th('s:' + k, statName(k), 'r')).join('')}${th('porte', 'Porté par', 'r')}${th('niveau', 'Niveau', 'r')}${th('prix', 'Prix moyen', 'r')}</tr>`;
   $('blist').innerHTML = S1.map(x => { const on = B.sel.includes(x.name), pr = priceOf(x), open = B.more === x.name, v = open ? verdictOf(x) : null; return `<tr class="${on ? 'on' : ''}"><td><input type="checkbox" data-sel="${esc(x.name)}" aria-label="Comparer ${esc(x.name)}" ${on ? 'checked' : ''} ${!on && B.sel.length >= MAXSEL ? 'disabled' : ''}></td><td><button class="link nm" data-more="${esc(x.name)}" aria-expanded="${open}">${esc(x.name)}</button></td><td>${stPill(statut(x.name))}</td><td>${esc(x.type)}${recipe(x.name) ? ' <span class="tg">craft</span>' : ''}${x.drop ? ' <span class="tg">combat</span>' : ''}</td>${keys.map(k => `<td class="r"><b>${rng(x.lines.find(l => l.key === k))}</b></td>`).join('')}<td class="r">${wornBy[x.name] ? Math.max(1, Math.round(wornBy[x.name].s * 100)) + ' %' : '<span class="mut">—</span>'}</td><td class="r">${x.level}</td><td class="r">${pr ? `<b>${fmt(pr)}</b>` : '<span class="mut">—</span>'}</td></tr>${open ? `<tr class="dt"><td></td><td colspan="${6 + keys.length}"><ul class="stl">${x.lines.map(l => `<li class="${l.max < 0 ? 'neg' : ''}">${STATS[l.key].unique ? '' : `<b>${rng(l)}</b> `}${esc(l.key)}</li>`).join('')}</ul>${x.set ? `<p><button class="link" data-set="${esc(x.set)}">${esc(x.set)}</button></p>` : ''}<p class="mut">Difficulté ${v.d.label.toLowerCase()} : ${esc(v.d.why.slice(0, 3).join(', '))}.</p><p class="mut">${esc(v.st?.why || 'Peu porté, et rien de relevé pour l\'instant.')} ${v.seuil && ['pot', 'brise'].includes(v.st?.k) ? `Rentable à briser au-dessus de ${fmt(Math.ceil(v.seuil))} %.` : ''} ${esc(gainTxt(v))}</p><div class="row">${v.st?.k === 'pot' || v.st?.k === 'brise' || v.k ? `<label class="mut">Coefficient vu en jeu <input type="number" min="1" max="4000" data-coef="${esc(x.name)}" style="width:84px" value="${v.k || ''}"> %</label>` : ''}${briseBtn(x.name)}${followBtn(x.name)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="8">Aucun équipement ne correspond à ces filtres.</td></tr>';
-  const chips = [...(B.set ? [['set', B.set]] : []), ...B.st.map(c => ['st:' + c, STATUTS[c][0]]), ...B.cats.map(c => ['cats:' + c, c]), ...B.arms.map(c => ['arms:' + c, c]), ...keys.map(k => ['stat:' + k, statName(k) + (B.stats[k] ? ` ≥ ${B.stats[k]}` : '')])];
+  const chips = [...(B.set ? [['set', B.set]] : []), ...B.st.map(c => ['st:' + c, STATUTS[c][0]]), ...B.stuff.map(c => ['stuff:' + c, STUFF[c][0]]), ...B.cats.map(c => ['cats:' + c, c]), ...B.arms.map(c => ['arms:' + c, c]), ...keys.map(k => ['stat:' + k, statName(k) + (B.stats[k] ? ` ≥ ${B.stats[k]}` : '')])];
   $('bchips').innerHTML = chips.map(([k, t]) => `<button data-x="${esc(k)}" aria-label="Retirer le filtre ${esc(t)}">${esc(t)} ×</button>`).join('');
   $('bcount').textContent = `${fmt(L.length)} élément${L.length > 1 ? 's' : ''} correspondant à tes critères, ${fmt(L.filter(priceOf).length)} avec un prix sur ${server}.${B.sel.length >= MAXSEL ? ` Maximum ${MAXSEL} items à comparer.` : ''}`;
   $('bmore').hidden = L.length <= B.n; $('bmore').textContent = `Afficher plus (${fmt(L.length - S1.length)} restants)`;
