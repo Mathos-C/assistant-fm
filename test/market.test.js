@@ -64,3 +64,9 @@ t('offres vendues retirées, sans toucher à ce qui n\'est pas visible', () => {
   A.equal(M.prune(list, w([200, 300, 300], 65), true).length, 6); // première ligne illisible
   A.equal(M.prune(list, [{ lot: 1, price: 200 }, { lot: 1, price: 300 }, { lot: 1, price: 400 }], true).length, 6);
 });
+t('meilleur achat : pas forcément la moins chère', () => {
+  const P = { Fo: 100, Vi: 500 }, offers = [o(10000, 30, 100), o(14000, 45, 138), o(16000, 46, 139), { ...o(11000, 0, 0), jet: undefined }, o(60000, 50, 150)], r = M.assess({ tpl: big, offers, sales, prices: P }), k = r.rank;
+  A.equal(k.best.unit, 14000); A.equal(k.best.ref, offers[1]); A.equal(r.buy, 14000); A.ok(k.full[0].gain > k.full.find(x => x.unit === 10000).gain); A.equal(k.best.total, 14000 + k.best.spend); A.equal(k.best.gain, Math.round(60000 * .98 - k.best.total)); A.equal(k.unread, 1); A.match(r.why, /14.000/);
+  A.equal(M.assess({ tpl: big, offers: [o(10000, 40, 125), o(14000, 41, 126), o(15000, 30, 100), o(60000, 50, 150)], sales, prices: P }).rank.best.unit, 10000); // là, la moins chère gagne
+  const m = M.assess({ tpl: big, offers, sales, prices: { Fo: 100 } }); A.equal(m.title, 'Possible, à chiffrer'); A.deepEqual(m.rank.missing, ['Vitalité']);
+});

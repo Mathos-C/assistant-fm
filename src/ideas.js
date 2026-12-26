@@ -1,5 +1,5 @@
 // ---------- Idées d'items : sélection meta + carnet de prix ----------
-const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name && !/^niv\b/i.test(c.name)).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), margin: c.margin == null ? null : num(c.margin), strat: String(c.strat || '') }]));
+const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name && !/^niv\b/i.test(c.name)).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), margin: c.margin == null ? null : num(c.margin), gain: c.gain == null ? null : num(c.gain), buy: num(c.buy), strat: String(c.strat || '') }]));
 // Les items suivis sont les mêmes partout ; seuls leurs prix dépendent du serveur.
 function loadCarnet() {
   const mine = cleanCarnet(load('carnet', {}));
@@ -35,7 +35,7 @@ const SRC = { prises: ['Les plus prisés', x => x.share > 0 || x.guide.length ||
 function filtered(i) { const q = flatN(F.q); return pool(i).filter(x => SRC[F.src][1](x) && (!q || flatN(x.name).includes(q)) && (!F.type || x.type === F.type) && (!F.diff || x.d.label === F.diff) && (!F.kind || x.kind === F.kind)); }
 const seen = c => c.t > 0, part = c => c.title === 'Étude en cours', stale = c => !seen(c) || part(c) || Date.now() - c.t > 3 * DAY, ago = t => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
 const stRank = c => { const k = statut(c.name)?.k, i = ST_ORDER.indexOf(k); return i < 0 ? 98 : i; };
-const ranked = () => { const R = new Map(Object.values(carnet).map(c => [c, stRank(c)])); return [...R.keys()].sort((a, b) => R.get(a) - R.get(b) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name)); };
+const ranked = () => { const R = new Map(Object.values(carnet).map(c => [c, stRank(c)])); return [...R.keys()].sort((a, b) => R.get(a) - R.get(b) || (b.gain || 0) - (a.gain || 0) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name)); };
 const toSurvey = () => Object.values(carnet).filter(stale).sort((a, b) => (a.t || 0) - (b.t || 0) || a.added - b.added);
 function follow(name) { const p = potential(name), n = p?.name || name; if (!carnet[n]) carnet[n] = { name: n, lvl: p?.level || 0, added: Date.now(), t: 0 }; save('carnet', carnet); }
 // Nom exact malgré une petite erreur de lecture.
@@ -44,7 +44,7 @@ const canon = n => itemIndex[flatN(n)]?.[0] || ITEMS.find(i => Market.same(i[0],
 function noteStudy() {
   if (!study || (!study.offers.length && !study.sales)) return;
   const a = assessStudy(), n = canon(study.name); follow(n); const c = carnet[n];
-  Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0, margin: a.margin ?? null, strat: a.strat?.name || '' });
+  Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0, margin: a.margin ?? null, gain: a.gain ?? null, buy: a.buy || 0, strat: a.strat?.name || '' });
   save('carnet', carnet); keepMarket(n); note('item', n, { f: a.floor, m: study.sales?.median, v: a.perDay, t: a.target }); noteDays(n, study.days);
 }
 // Relevé dans le carnet : un item à chercher à la fois, le suivant est proposé quand son étude est complète.
@@ -72,7 +72,7 @@ function drawCarnet() {
   const all = ranked(), need = toSurvey();
   $('survey').hidden = nbOn; $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items depuis « Idées d\'items », ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
-  setHtml($('crows'), all.map(c => `<tr class="${nbOn && c.name === nbTarget ? 'on' : ''}"><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? part(c) ? 'à finir' : ago(c.t) : 'jamais'}</td><td class="act"><button data-nb="${esc(c.name)}">${seen(c) && !part(c) ? 'Actualiser' : 'Relever'}</button><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join(''));
+  setHtml($('crows'), all.map(c => `<tr class="${nbOn && c.name === nbTarget ? 'on' : ''}"><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.buy || c.floor ? fmt(c.buy || c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td class="${c.gain > 0 ? 'pos' : c.gain < 0 ? 'neg' : ''}">${c.gain == null ? '—' : signed(c.gain)}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? part(c) ? 'à finir' : ago(c.t) : 'jamais'}</td><td class="act"><button data-nb="${esc(c.name)}">${seen(c) && !part(c) ? 'Actualiser' : 'Relever'}</button><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join(''));
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
@@ -91,5 +91,5 @@ $('fsrc').innerHTML = Object.entries(SRC).map(([k, [t]]) => `<option value="${k}
 $('survey').onclick = () => { skipped.clear(); nbTarget = ''; const n = nextUp(); if (n) openNb(n.name); };
 function drawTips() {
   const best = ranked().filter(c => ['rentable', 'risque', 'over'].includes(statut(c.name)?.k) && c.budget > 0).slice(0, 3);
-  $('tips').innerHTML = best.map(c => `<div class="jr"><span><b>${esc(c.name)}</b> <span class="mut">relevé ${ago(c.t)}</span></span><span style="margin-left:auto">${pill(c)} achat ${fmt(c.floor)}, beau jet ${fmt(c.target)}</span></div>`).join('') || '<p class="mut">Relève les prix de quelques items pour voir ici les plus prometteurs.</p>';
+  $('tips').innerHTML = best.map(c => `<div class="jr"><span><b>${esc(c.name)}</b> <span class="mut">relevé ${ago(c.t)}</span></span><span style="margin-left:auto">${pill(c)} achat ${fmt(c.buy || c.floor)}, beau jet ${fmt(c.target)}</span></div>`).join('') || '<p class="mut">Relève les prix de quelques items pour voir ici les plus prometteurs.</p>';
 }

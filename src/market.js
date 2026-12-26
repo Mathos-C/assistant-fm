@@ -47,24 +47,45 @@ const Market = (() => {
     return out;
   }
   const groupName = k => k.map(x => x.t === 'exo' ? STATS[x.key].unique ? 'Arme de chasse' : `Exo ${x.key}` : `Over ${x.key}`).sort().join(' + ');
+  // Runes pour monter un jet jusqu'aux valeurs voulues : au plus juste (min), puis avec les échecs probables (spend).
+  // Le nombre d'échecs est une estimation : il grandit avec la difficulté de l'item.
+  function climb(jet, goals, prices, d) {
+    let min = 0; const missing = []; for (const [key, goal] of goals) {
+      const need = goal - (jet.find(j => j.key === key)?.val ?? 0); if (need <= 0) continue;
+      const pp = STATS[key].runes.filter(([n]) => prices[n]).map(([n, a]) => prices[n] / a); if (pp.length) min += need * Math.min(...pp); else missing.push(key);
+    }
+    return { min: Math.round(min), spend: Math.round(min * (1.5 + 3 * d)), missing };
+  }
+  // Compare chaque exemplaire lu : achat + runes, face au prix de vente visé. Le plus gros bénéfice d'abord.
+  function rankOffers({ plain, offers, tpl, target, prices, d }) {
+    const goals = tpl.map(t => [t.key, Math.ceil(t.min + (t.max - t.min) * 0.85)]);
+    const list = plain.filter(o => o.unit < target).map(o => { const c = climb(o.jet, goals, prices, d), total = o.unit + c.spend, gain = Math.round(target * Engine.TAX - total); return { ref: o.ref, unit: o.unit, q: o.q, ...c, total, gain, margin: gain / total }; });
+    const full = list.filter(x => !x.missing.length).sort((a, b) => b.gain - a.gain || a.unit - b.unit), best = full[0] || null;
+    // Une offre non survolée peut encore gagner si son prix seul laisse mieux, avec un jet parfait.
+    return { full, best, missing: [...new Set(list.flatMap(x => x.missing))], unread: best ? offers.filter(o => !o.jet && target * Engine.TAX - o.unit > best.gain).length : 0 };
+  }
   // Ce que rapporteraient les versions spéciales (over, exo) affichées en ce moment.
-  function strategies({ rated, base, median, prices }) {
+  function strategies({ rated, tpl, d, floor, median, prices }) {
+    const plain = rated.filter(o => !o.kinds.length);
     const g = {}; for (const o of rated) if (o.kinds.length) (g[groupName(o.kinds)] ||= []).push(o);
     return Object.entries(g).map(([name, l]) => {
-      const low = l.reduce((a, b) => b.unit < a.unit ? b : a), k = low.kinds, room = Math.floor(low.unit * Engine.TAX - base), heavy = Math.max(...k.filter(x => x.t === 'exo').map(x => W(x.key)), 0);
+      const low = l.reduce((a, b) => b.unit < a.unit ? b : a), k = low.kinds;
+      // Exemplaire de départ : achat + runes pour égaler le jet de cette version.
+      const goals = tpl.map(t => [t.key, Math.min(t.max, low.jet.find(j => j.key === t.key)?.val ?? 0)]), c = plain.map(o => ({ o, ...climb(o.jet, goals, prices, d) })).filter(x => !x.missing.length).sort((a, b) => a.o.unit + a.spend - b.o.unit - b.spend)[0], from = c ? c.o.unit : floor, prep = c ? c.spend : 0;
+      const room = Math.floor(low.unit * Engine.TAX - from), heavy = Math.max(...k.filter(x => x.t === 'exo').map(x => W(x.key)), 0);
       let runes = 0, miss = false; for (const x of k) { const R = STATS[x.key].runes.filter(([n]) => prices[n]).map(([n, a]) => prices[n] / a); if (R.length) runes += Math.min(...R) * (x.val - x.max); else miss = true; }
       const ease = heavy >= 30 ? ['loterie', 0.01] : k.length > 1 ? ['difficile', 0.1] : heavy ? heavy <= 6 ? ['jouable', 0.5] : ['difficile', 0.15] : ['selon l\'over', 0.25];
-      return { name, n: l.length, from: low.unit, kinds: k, room, budget: Math.max(0, Math.floor(room * 0.7)), runes: miss ? null : Math.round(runes), ease: ease[0], times: median ? low.unit / median : 0, score: room * ease[1] / Math.max(1, median ? low.unit / median / 3 : 1) };
+      return { ref: c?.o.ref, buy: from, prep, name, n: l.length, from: low.unit, kinds: k, room, budget: Math.max(0, Math.floor(room * 0.7)), runes: miss ? null : Math.round(runes), ease: ease[0], times: median ? low.unit / median : 0, score: (room - prep) * ease[1] / Math.max(1, median ? low.unit / median / 3 : 1) };
     }).sort((a, b) => b.score - a.score);
   }
   function assess(p) {
     const bad = suspects(p.offers || []), a = jetVerdict({ ...p, offers: (p.offers || []).filter(o => !bad.has(o)) }); a.suspects = bad;
     if (bad.size) a.notes.unshift(`${[...bad].map(o => o.price.toLocaleString('fr-FR')).join(', ')} : prix sans doute mal lu, non compté. Retire-le ou garde-le dans la liste.`);
-    const buy = a.floor; a.strats = a.floor ? strategies({ rated: a.rated, base: buy, median: p.sales?.median, prices: p.prices || {} }) : [];
+    a.strats = a.floor && p.tpl?.length ? strategies({ rated: a.rated, tpl: p.tpl, d: Engine.difficulty(p.tpl, Engine.identify(p.tpl, p.name)?.level).d, floor: a.floor, median: p.sales?.median, prices: p.prices || {} }) : [];
     const s = a.strats.find(x => x.room > 0 && x.ease !== 'loterie');
     if (s && ['no', 'wait'].includes(a.level) && !a.todo.length && a.perDay >= (p.rules?.ventes ?? 10)) {
       const far = s.times > 3, jet = a.level === 'no' ? 'Le jet seul ne rapporte rien ici' : 'Aucun beau jet n\'est en vente';
-      Object.assign(a, { level: 'maybe', title: `Vise plutôt : ${s.name}`, why: `${jet}, mais les versions « ${s.name} » sont affichées dès ${s.from.toLocaleString('fr-FR')}.${far ? ` C'est ${Math.round(s.times)} fois le prix médian vendu : peu d'acheteurs paient ce prix, teste avec un seul exemplaire.` : ''}`, target: s.from, budget: s.budget, buy, minCost: s.runes, strat: s });
+      Object.assign(a, { level: 'maybe', title: `Vise plutôt : ${s.name}`, why: `${jet}, mais les versions « ${s.name} » sont affichées dès ${s.from.toLocaleString('fr-FR')}.${far ? ` C'est ${Math.round(s.times)} fois le prix médian vendu : peu d'acheteurs paient ce prix, teste avec un seul exemplaire.` : ''}`, target: s.from, budget: s.budget, buy: s.buy, minCost: s.runes, strat: s, rank: null, margin: null, gain: null });
     }
     return a;
   }
@@ -88,7 +109,7 @@ const Market = (() => {
     else if (offers.filter(o => o.jet).length < Math.min(3, offers.length)) todo.push('Survole au moins 3 offres, une à deux secondes chacune : des moins chères, puis fais défiler la liste et survole aussi des plus chères.');
     if (!sales) todo.push('Ouvre le « Cours du marché » (l\'icône de courbe) sur 30 jours.');
     const perDay = sales ? sales.sold / sales.days : null, floor = offers.length ? Math.min(...offers.map(o => o.unit)) : null;
-    const rated = tpl?.length ? offers.filter(o => o.jet).map(o => ({ ...o, ...quality(o.jet, tpl) })) : [];
+    const rated = tpl?.length ? offers.filter(o => o.jet).map(o => ({ ...o, ref: o, ...quality(o.jet, tpl) })) : [];
     const base = { todo, notes, perDay, floor, rated };
     if (floor && sales && floor > sales.median * 1.25) notes.push(`Les offres sont ${Math.round((floor / sales.median - 1) * 100)} % au-dessus du prix médian vendu : le prix peut retomber.`);
     if (floor && sales && floor < sales.median * 0.8) notes.push(`La moins chère est ${Math.round((1 - floor / sales.median) * 100)} % sous le prix médian vendu : regarde son jet, c'est peut-être une bonne affaire.`);
@@ -99,26 +120,17 @@ const Market = (() => {
     const plain = rated.filter(o => !o.special.length), good = plain.filter(o => o.q >= 0.85);
     if (!tpl.some(t => t.max > t.min)) return { ...base, level: 'no', title: 'Rien à améliorer', why: 'Toutes ses stats sont fixes : seul un over ou un exo changerait sa valeur.' };
     if (!good.length) return { ...base, level: 'wait', title: 'Aucun beau jet lu', why: 'Survole aussi les offres plus chères. S\'il n\'y a vraiment aucun beau jet en vente, le prix à viser est inconnu : teste avec un seul exemplaire.' };
-    const target = Math.min(...good.map(o => o.unit)), room = Math.floor(target * Engine.TAX - floor);
+    const target = Math.min(...good.map(o => o.unit)), n0 = n => Math.round(n).toLocaleString('fr-FR');
     if (target <= floor * 1.15) return { ...base, target, level: 'no', title: 'Ne le FM pas pour le jet', why: 'Un beau jet se vend presque au même prix que le moins cher. Tu paierais des runes pour rien. Seul un over ou un exo pourrait rapporter plus.' };
-    const budget = Math.floor(room * 0.7);
-    if (budget <= 0) return { ...base, target, level: 'no', title: 'À éviter', why: 'Après la taxe, il ne reste rien pour payer les runes.' };
-    // Coût plancher : monter du jet de l'offre la moins chère à 85 %, si toutes les runes passaient.
-    const buy = [...plain].sort((a, b) => a.unit - b.unit)[0]; let min = 0, missing = false;
-    for (const t of tpl) {
-      const need = t.min + (t.max - t.min) * 0.85 - (buy.jet.find(j => j.key === t.key)?.val ?? 0); if (need <= 0) continue;
-      const pp = STATS[t.key].runes.filter(([n]) => prices[n]).map(([n, a]) => prices[n] / a);
-      if (pp.length) min += need * Math.min(...pp); else missing = true;
-    }
-    // Plus l'item est difficile, plus il faut de marge pour les échecs.
+    if (target * Engine.TAX <= floor) return { ...base, target, level: 'no', title: 'À éviter', why: 'Après la taxe, il ne reste rien pour payer les runes.' };
     const item = Engine.identify(tpl, name), diff = Engine.difficulty(tpl, item?.level); notes.push(`Difficulté ${diff.label.toLowerCase()} : ${diff.why.join(', ')}.`);
-    const spend = min * (1.5 + 3 * diff.d), margin = missing ? null : (target * Engine.TAX - floor - spend) / (floor + spend), pc = Math.round(margin * 100);
-    const out = { ...base, margin, spend: Math.round(spend), diff, target, budget, buy: floor, minCost: missing ? null : Math.round(min) };
-    if (missing) return { ...out, level: 'maybe', title: 'Possible, à chiffrer', why: 'L\'écart de prix est là, mais il manque des prix de runes pour estimer le coût.' };
-    if (margin < 0) return { ...out, level: 'no', title: 'Trop cher en runes', why: 'En comptant les échecs probables, les runes mangeraient le bénéfice.' };
-    if (margin * 100 < rules.marge) return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Marge estimée à ${pc} % en comptant les échecs probables, sous les ${rules.marge} % visés.` };
-    if (diff.label === 'Difficile') return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Marge estimée à ${pc} %, mais cet item est difficile à FM.` };
-    return { ...out, level: 'yes', title: 'Rentable', why: `Marge estimée à ${pc} % en comptant les échecs probables.` };
+    const rank = rankOffers({ plain, offers, tpl, target, prices, d: diff.d }), best = rank.best;
+    if (!best) return { ...base, diff, target, rank, budget: Math.floor((target * Engine.TAX - floor) * 0.7), buy: floor, minCost: null, margin: null, gain: null, level: 'maybe', title: 'Possible, à chiffrer', why: 'L\'écart de prix est là, mais il manque des prix de runes pour comparer les exemplaires.' };
+    const { margin, gain } = best, pc = Math.round(margin * 100), out = { ...base, diff, target, rank, margin, gain, spend: best.spend, budget: Math.max(0, Math.floor((target * Engine.TAX - best.unit) * 0.7)), buy: best.unit, minCost: best.min };
+    if (gain < 0) return { ...out, level: 'no', title: 'Trop cher en runes', why: 'Même avec le meilleur exemplaire, les runes et les échecs probables mangeraient le bénéfice.' };
+    if (margin * 100 < rules.marge) return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Avec l'exemplaire à ${n0(best.unit)}, marge estimée à ${pc} % en comptant les échecs probables, sous les ${rules.marge} % visés.` };
+    if (diff.label === 'Difficile') return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Avec l'exemplaire à ${n0(best.unit)}, marge estimée à ${pc} %, mais cet item est difficile à FM.` };
+    return { ...out, level: 'yes', title: 'Rentable', why: `Avec l'exemplaire à ${n0(best.unit)}, marge estimée à ${pc} % en comptant les échecs probables.` };
   }
 
   // ---------- Lecture ----------
@@ -245,6 +257,6 @@ const Market = (() => {
     }
     return out;
   }
-  return { prune, estimate, suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
+  return { rankOffers, prune, estimate, suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
 })();
 if (typeof module !== "undefined") module.exports = Market;
