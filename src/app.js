@@ -14,7 +14,7 @@ let server = 'Dakal';
 const skey = (k, srv = server) => 'fm.' + (SCOPED.includes(k) ? srv + '.' : '') + k;
 const load = (k, d, srv) => { try { return JSON.parse(localStorage.getItem(skey(k, srv))) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(skey(k), JSON.stringify(v)); } catch { say('Impossible d\'enregistrer dans ce navigateur.'); } };
-const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête tôt.'], beau: ['Beau jet', 'Viser le maximum sur les stats à garder.'], over: ['Over', 'Dépasser le max d\'une stat, en sacrifiant les autres.'], exo: ['Exo', 'Ajouter une stat absente (PA, PM, PO…). Très cher.'] };
+const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête tôt.'], beau: ['Beau jet', 'Viser le maximum sur les stats à garder.'], over: ['Over', 'Dépasser le max d\'une stat, en sacrifiant les autres.'], exo: ['Exo', 'Ajouter une stat absente (PA, PM, PO…). Très cher.'], mixte: ['Over + exo', 'Cumuler plusieurs overs et exos sur le même item.'] };
 { // Avant la version 1.11, tout était mélangé : ces données viennent de Dakal.
   const s = load('server'); if (SERVERS.includes(s)) server = s;
   else try { for (const k of SCOPED) { const v = localStorage.getItem('fm.' + k); if (v && !localStorage.getItem(skey(k, 'Dakal'))) localStorage.setItem(skey(k, 'Dakal'), v); } localStorage.setItem('fm.server', '"Dakal"'); } catch { /* stockage indisponible */ }
@@ -71,30 +71,39 @@ function showSetup() {
   $('serr').textContent = (S.notes || []).join(' '); drawSetup();
 }
 function runeList() {
-  const keys = S.lines.filter(l => l.role === 'garder' || (S.goal === 'over' && S.over?.key === l.key)).map(l => l.key);
-  if (S.goal === 'exo' && S.exo) keys.push(S.exo.key);
+  const keys = [...S.lines.filter(l => l.role === 'garder').map(l => l.key), ...Engine.specsOf(S).map(x => x.key)];
   return [...new Set(keys)].flatMap(k => Engine.runesOf(k));
+}
+// Stats possibles pour un over (dépassables) ou un exo (absentes de l'item).
+const specKeys = t => t === 'over' ? S.lines.filter(l => l.max > 0 && Engine.cap(l) > l.max).map(l => l.key) : Object.keys(STATS).filter(k => !S.lines.some(l => l.key === k && l.max > 0));
+const typeOf = k => S.lines.some(l => l.key === k && l.max > 0) ? 'over' : 'exo';
+function newSpec(t) {
+  const used = S.specs.map(x => x.key), c = specKeys(t).filter(k => !used.includes(k)); if (!c.length) return null;
+  if (t === 'over') { const l = S.lines.find(l => l.key === c[0]); return { key: c[0], target: overGoal(l) }; }
+  return { key: (S.goal === 'exo' && !used.length ? ['PA', 'PM', 'Portée'] : ['% Résistance Feu', '% Résistance Eau', '% Résistance Terre', '% Résistance Air', '% Résistance Neutre']).find(k => c.includes(k)) || c[0], target: 1 };
+}
+const overGoal = l => Math.min(Engine.cap(l), Math.ceil(l.max * 1.5));
+// Les lignes d'overs et d'exos suivent l'objectif : overs seuls, exos seuls, ou les deux.
+function syncSpecs() {
+  const kinds = { over: ['over'], exo: ['exo'], mixte: ['over', 'exo'] }[S.goal]; if (!kinds) return '';
+  S.specs = (S.specs || [S.over, S.exo]).filter((x, i, a) => x && kinds.includes(typeOf(x.key)) && specKeys(typeOf(x.key)).includes(x.key) && a.findIndex(y => y?.key === x.key) === i);
+  for (const t of kinds) if (!S.specs.some(x => typeOf(x.key) === t)) { const n = newSpec(t); if (n) S.specs.push(n); }
+  const T = Engine.specsOf(S), used = S.specs.map(x => x.key), row = (x, i) => { const t = typeOf(x.key), keys = specKeys(t).filter(k => k === x.key || !used.includes(k)); return `<div class="specl"><span class="pill spec">${t === 'over' ? 'Over' : 'Exo'}</span><label class="f">${t === 'over' ? 'Stat à dépasser' : 'Stat à ajouter'}<select data-sk="${i}">${keys.map(k => `<option ${k === x.key ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label><label class="f">Valeur visée<input data-st="${i}" type="number" min="1" value="${x.target}"></label><span class="mut">${t === 'over' ? `max naturel ${S.lines.find(l => l.key === x.key).max}, ` : ''}plafond ${T[i].top}</span>${S.specs.length > kinds.length ? `<button class="link" data-sx="${i}" aria-label="Retirer ${esc(x.key)}">Retirer</button>` : ''}</div>`; };
+  const heavy = T.filter(x => x.heavy);
+  return `<div class="specs">${S.specs.map(row).join('') || '<p class="warn">Aucune stat de cet item ne peut être dépassée.</p>'}<div class="row">${kinds.filter(t => newSpec(t)).map(t => `<button data-sa="${t}">+ Ajouter un ${t}</button>`).join('')}</div>
+  ${heavy.length > 1 ? `<p class="warn">${heavy.length} gros exos sur le même item : environ 1 chance sur 100 chacun, et rater l'un peut faire tomber l'autre. Garde-en un seul.</p>` : ''}${T.length > 1 ? `<p class="mut">Un échec casse d'abord les overs et les exos déjà posés. Ordre conseillé : ${heavy.length ? 'le gros exo, ' : ''}${T.some(x => x.t === 'over') ? 'les overs' : ''}${T.some(x => x.t === 'exo' && !x.heavy) ? `${T.some(x => x.t === 'over') ? ', puis ' : ''}les petits exos` : ''}.</p>` : ''}</div>`;
 }
 function drawSetup() {
   $('goals').innerHTML = Object.entries(GOALS).map(([k, [t, d]]) => `<button class="goal" data-goal="${k}" aria-pressed="${S.goal === k}"><b>${t}</b><span class="mut">${d}</span></button>`).join('');
   const heavy = S.lines.some(l => Engine.W(l.key) >= 30 && l.max > 0);
-  let o = '';
-  if (S.goal === 'over') {
-    const c = S.lines.filter(l => l.max > 0 && Engine.cap(l) > l.max);
-    if (!c.some(l => l.key === S.over?.key)) S.over = c[0] && { key: c[0].key, target: Math.min(Engine.cap(c[0]), Math.ceil(c[0].max * 1.5)) };
-    o = S.over ? `<label class="f">Stat à dépasser<select id="ok">${c.map(l => `<option ${l.key === S.over.key ? 'selected' : ''}>${esc(l.key)}</option>`).join('')}</select></label><label class="f">Valeur visée<input id="ot" type="number" value="${S.over.target}"></label>` : '<span class="warn">Aucune stat de cet item ne peut être dépassée.</span>';
-  }
-  if (S.goal === 'exo') {
-    const c = Object.keys(STATS).filter(k => !S.lines.some(l => l.key === k && l.max > 0));
-    if (!c.includes(S.exo?.key)) S.exo = { key: ['PA', 'PM', 'Portée'].find(k => c.includes(k)) || c[0], target: 1 };
-    o = `<label class="f">Stat à ajouter<select id="ek">${c.map(k => `<option ${k === S.exo.key ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label><label class="f">Valeur visée<input id="et" type="number" min="1" value="${S.exo.target}"></label>`;
-  }
-  if (heavy && S.goal !== 'over') o += `<label class="f">Si une grosse rune tombe<select id="sty"><option value="prudent">La repasser tout de suite (prudent)</option><option value="risque" ${S.style === 'risque' ? 'selected' : ''}>Vider le reliquat d'abord (risqué)</option></select></label>`;
+  let o = syncSpecs();
+  if (heavy && !['over', 'mixte'].includes(S.goal)) o += `<label class="f">Si une grosse rune tombe<select id="sty"><option value="prudent">La repasser tout de suite (prudent)</option><option value="risque" ${S.style === 'risque' ? 'selected' : ''}>Vider le reliquat d'abord (risqué)</option></select></label>`;
   $('opts').innerHTML = o; drawDiff(); keepFm();
   $('lines').innerHTML = S.lines.map((l, i) => `<tr><td>${esc(l.key)}</td>${['val', 'min', 'max', 'target'].map(f => `<td><input type="number" aria-label="${esc(l.key)} ${f}" data-i="${i}" data-f="${f}" value="${l[f]}"></td>`).join('')}<td><select aria-label="${esc(l.key)} rôle" data-i="${i}" data-f="role">${[['garder', 'À garder'], ['sacrifier', 'À sacrifier'], ['ignore', 'Ignorer']].map(([v, t]) => `<option value="${v}" ${l.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('');
 }
 function drawDiff() { const d = Engine.goalDifficulty(S); $('diff').innerHTML = `<span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible', Loterie: 'loterie' }[d.label]}">${d.label === 'Loterie' ? 'Loterie' : `Difficulté ${d.label.toLowerCase()}`}</span> <span class="mut">${esc(d.why.join(', '))}.</span>`; }
 $('setup').addEventListener('click', e => {
+  const d = e.target.dataset; if (d.sa) { S.specs.push(newSpec(d.sa)); return drawSetup(); } if (d.sx) { S.specs.splice(+d.sx, 1); return drawSetup(); }
   const g = e.target.closest('[data-goal]'); if (!g) return;
   const roles = Object.fromEntries(S.lines.map(l => [l.key, l.role]));
   S.goal = g.dataset.goal; S.lines = Engine.defaults(S.lines, S.goal, S.level).map(l => ({ ...l, role: roles[l.key] })); drawSetup();
@@ -102,8 +111,7 @@ $('setup').addEventListener('click', e => {
 $('setup').addEventListener('change', e => {
   const t = e.target, d = t.dataset;
   if (d.f) { const l = S.lines[d.i]; if (d.f === 'role') { l.role = t.value; drawSetup(); } else { l[d.f] = +t.value || 0; drawDiff(); } }
-  else if (t.id === 'ok') { const l = S.lines.find(l => l.key === t.value); S.over = { key: l.key, target: Math.min(Engine.cap(l), Math.ceil(l.max * 1.5)) }; drawSetup(); }
-  else if (t.id === 'ot') { S.over.target = +t.value; drawDiff(); } else if (t.id === 'ek') { S.exo.key = t.value; drawSetup(); } else if (t.id === 'et') { S.exo.target = +t.value || 1; drawDiff(); }
+  else if (d.sk) { const l = S.lines.find(l => l.key === t.value && l.max > 0); S.specs[d.sk] = { key: t.value, target: l ? overGoal(l) : 1 }; drawSetup(); } else if (d.st) { S.specs[d.st].target = Math.max(1, Math.round(+t.value) || 1); drawSetup(); }
   else if (t.id === 'sty') S.style = t.value; else if (t.id === 'rel') S.reliquat = +t.value || 0; else if (t.id === 'name') S.name = t.value; else if (t.id === 'lvl') { S.level = +t.value || 0; drawDiff(); }
   else if (['cost', 'budget', 'resale'].includes(t.id)) S[t.id] = +t.value || 0;
   keepFm();
@@ -120,7 +128,7 @@ $('edit').onclick = () => { live = false; showSetup(); };
 function keepFm() { if (S?.started) save('encours', { server, path, S }); }
 function refresh() {
   advice = Engine.next({ ...S, prices }); S.other = '';
-  $('other').innerHTML = '<option value="">Je suis le conseil</option>' + S.lines.map(l => l.key).concat(S.goal === 'exo' && S.exo ? [S.exo.key] : []).filter((k, i, a) => a.indexOf(k) === i).map(k => `<optgroup label="${esc(k)}">${Engine.runesOf(k).map(r => `<option value="${esc(r.name)}">${esc(r.name)} (+${r.amt})</option>`).join('')}</optgroup>`).join('');
+  $('other').innerHTML = '<option value="">Je suis le conseil</option>' + S.lines.map(l => l.key).concat(Engine.specsOf(S).map(x => x.key)).filter((k, i, a) => a.indexOf(k) === i).map(k => `<optgroup label="${esc(k)}">${Engine.runesOf(k).map(r => `<option value="${esc(r.name)}">${esc(r.name)} (+${r.amt})</option>`).join('')}</optgroup>`).join('');
   draw(); keepFm();
 }
 // La rune que le joueur pose vraiment : le conseil, ou son propre choix.
@@ -267,7 +275,7 @@ $('mquit').onclick = () => { if (!$('notebook').hidden) { nbOn = false; study = 
 $('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = nbOn && nbTarget ? getStudy(nbTarget) : null; drawStudy(); };
 $('muse').onclick = () => {
-  const a = assessStudy(), x = a.strat?.kinds[0]; plan = { name: canon(study.name), cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0, ...(x ? { goal: x.t, [x.t]: { key: x.key, target: x.val } } : {}) };
+  const a = assessStudy(), x = a.strat?.kinds, ks = x && [...new Set(x.map(k => k.t))]; plan = { name: canon(study.name), cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0, ...(x ? { goal: ks.length > 1 ? 'mixte' : ks[0], specs: x.map(k => ({ key: k.key, target: k.val })) } : {}) };
   path = 'marche'; reached.add('etude'); view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} »${a.strat ? `, objectif ${a.strat.name}` : ''}. Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
 };
 // Un jet est accepté si toutes les stats de l'item sont lues, même quand l'infobulle contient d'autres lignes.

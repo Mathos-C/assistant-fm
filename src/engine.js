@@ -67,18 +67,22 @@ const Engine = (() => {
     return ev.type === 'EC?' && ev.dRel > 0 && Object.keys(STATS).some(k => runesOf(k).some(r => Math.abs(r.w - ev.weight) < EPS));
   }
 
+  // Overs et exos visés. type : over si la stat est naturelle sur l'item, exo sinon.
+  function specsOf(s) {
+    if (!['over', 'exo', 'mixte'].includes(s.goal)) return [];
+    return (s.specs || [s[s.goal]]).filter(x => x && STATS[x.key]).map(x => {
+      const l = s.lines.find(l => l.key === x.key), t = l && l.max > 0 ? 'over' : 'exo', top = cap(l || { key: x.key, max: 0 });
+      const goal = Math.min(Math.max(1, x.target || 1), top); return { t, key: x.key, line: l, asked: x.target, top, goal, w: r1(Math.max(0, goal - (t === 'over' ? l.max : 0)) * W(x.key)), heavy: t === 'exo' && W(x.key) >= HEAVY };
+    });
+  }
   // La même chose, pour un objectif précis : un exo ou un over s'ajoute à la difficulté de l'item.
   function goalDifficulty(s) {
     const b = difficulty(s.lines, s.level), why = [...b.why], fin = (d, label) => { const x = Math.max(0, Math.min(1, d)); return { d: x, label: label || (x < 0.35 ? 'Facile' : x < 0.6 ? 'Moyenne' : 'Difficile'), why }; };
     if (s.goal === 'revente') { why.unshift('jet correct visé, pas le maximum'); return fin(b.d - 0.08); }
-    if (s.goal === 'exo' && s.exo) {
-      const n = STATS[s.exo.key].unique ? 1 : Math.max(1, s.exo.target || 1), w = r1(n * W(s.exo.key));
-      if (W(s.exo.key) >= HEAVY) { why.unshift(`exo ${s.exo.key} : environ 1 chance sur 100 par essai, et l'item à remonter après chaque échec`); return fin(1, 'Loterie'); }
-      why.unshift(`exo de ${String(w).replace('.', ',')} de poids`); return fin(b.d + 0.02 * w);
-    }
-    if (s.goal === 'over' && s.over) {
-      const l = s.lines.find(x => x.key === s.over.key), w = l ? r1(Math.max(0, Math.min(s.over.target, cap(l)) - l.max) * W(l.key)) : 0;
-      why.unshift(`over de ${String(w).replace('.', ',')} de poids au-dessus du max`); return fin(b.d + 0.015 * w);
+    const T = specsOf(s), fr = x => String(x).replace('.', ',');
+    if (T.length) {
+      for (const x of [...T].reverse()) why.unshift(x.heavy ? `exo ${x.key} : environ 1 chance sur 100 par essai, et l'item à remonter après chaque échec` : x.t === 'exo' ? `exo ${x.key} de ${fr(x.w)} de poids` : `over ${x.key} de ${fr(x.w)} de poids au-dessus du max`);
+      return T.some(x => x.heavy) ? fin(1, 'Loterie') : fin(b.d + T.reduce((n, x) => n + x.w * (x.t === 'exo' ? 0.02 : 0.015), 0) + 0.08 * (T.length - 1));
     }
     return fin(b.d);
   }
@@ -139,17 +143,17 @@ const Engine = (() => {
     const diff = difficulty(L, s.level);
     if (diff.label === 'Difficile' && s.goal !== 'revente' && !L.some(l => l.role === 'sacrifier')) warn.push('Item difficile et aucune stat à sacrifier : le maximum partout est presque impossible. Sacrifie les stats les moins utiles.');
 
-    const spec = s.goal === 'over' && s.over ? L.find(l => l.key === s.over.key) : null;
-    const goalOf = l => l === spec ? Math.min(s.over.target, cap(l)) : l.target;
-    if (spec && s.over.target > cap(spec)) warn.push(`${spec.key} ne peut pas dépasser ${cap(spec)} (règle des 101 de poids).`);
-    const wanted = L.filter(l => l.role === 'garder' || l === spec);
+    const T = specsOf({ ...s, lines: L }), ov = new Map(T.filter(x => x.t === 'over').map(x => [x.line, x])), exos = T.filter(x => x.t === 'exo');
+    const goalOf = l => ov.has(l) ? ov.get(l).goal : l.target;
+    for (const x of T) if (x.asked > x.top) warn.push(`${x.key} ne peut pas dépasser ${x.top} (règle des 101 de poids).`);
+    const wanted = L.filter(l => l.role === 'garder' || ov.has(l));
     // À moins d'une petite rune de la cible (ex. 47/50 Vitalité), on considère que c'est bon.
-    const gaps = wanted.filter(l => (l.max || 0) > 0 || l === spec).filter(l => { const g = goalOf(l) - l.val, a = runesOf(l.key)[0].amt; return g > 0 && (a === 1 || g >= a) && l.val + a <= cap(l); });
+    const gaps = wanted.filter(l => (l.max || 0) > 0).filter(l => { const g = goalOf(l) - l.val, a = runesOf(l.key)[0].amt; return g > 0 && (a === 1 || g >= a) && l.val + a <= cap(l); });
     const heavyGap = gaps.find(l => W(l.key) >= HEAVY);
-    const others = gaps.filter(l => l !== heavyGap && l !== spec);
+    const others = gaps.filter(l => l !== heavyGap && !ov.has(l));
     const overs = L.filter(isOver);
     // Un exo tombé ne se repasse qu'une fois l'item remonté (étape 4), jamais dans la foulée.
-    for (const l of wanted) if ((l.max || 0) <= 0 && l.val < l.target && !(s.goal === 'exo' && s.exo?.key === l.key)) warn.push(`L'exo ${l.key} est tombé. Pour le retenter, remonte d'abord l'item, puis choisis l'objectif Exo.`);
+    for (const l of wanted) if ((l.max || 0) <= 0 && l.val < l.target && !exos.some(x => x.key === l.key)) warn.push(`L'exo ${l.key} est tombé. Pour le retenter, remonte d'abord l'item, puis choisis l'objectif Exo.`);
 
     const go = (l, rune, why, extra = {}) => {
       const p = price(rune);
@@ -172,7 +176,7 @@ const Engine = (() => {
       const rune = best.w <= rel + EPS ? best : runesOf(l.key).filter(r => r.w <= rel + EPS && r.amt <= best.amt).pop();
       return rune && { l, rune };
     }).filter(Boolean);
-    const risky = s.style === 'risque' || s.goal === 'over';
+    const risky = s.style === 'risque' || ov.size > 0;
 
     // 2. La grosse rune (PA, PM, PO, invocation) est tombée.
     if (heavyGap && (!risky || rel < 1)) {
@@ -192,22 +196,19 @@ const Engine = (() => {
       const l = pick(others), rune = bestSize(l, goalOf(l));
       return go(l, rune, `${l.key} est la stat à garder la plus en retard (${l.val} sur ${goalOf(l)} visés).`);
     }
-    if (gaps.includes(spec)) {
-      const rune = bestSize(spec, goalOf(spec));
-      return go(spec, rune, `Tes stats à garder sont en place : on pousse l'over ${spec.key} (${spec.val} → ${goalOf(spec)}).`);
-    }
+    // 4. Overs et exos, une fois l'item prêt. Un échec casse d'abord les overs et les exos déjà posés, donc :
+    // l'exo « loterie » en premier (beaucoup d'échecs), les overs ensuite, les petits exos en dernier.
+    const tryExo = x => {
+      const l = x.line || { key: x.key, val: 0, min: 0, max: 0 }; if (l.val >= x.goal) return null; const rune = runesOf(l.key)[0];
+      if (l.val + rune.amt > x.top) return stop('Exo impossible', `${l.key} dépasserait 101 de poids.`);
+      if (rune.w >= 50) warn.push(price(rune) ? `En moyenne une centaine d'essais : environ ${Math.round(price(rune) * 100).toLocaleString('fr-FR')} kamas de runes, sans compter la remontée de l'item.` : 'En moyenne une centaine d\'essais, et l\'item à remonter après chaque échec.');
+      return go(l, rune, T.length > 1 ? `L'item est prêt : tentative d'exo ${l.key}${x.heavy ? ', avant le reste, car il demande le plus d\'essais' : ', en dernier, car un seul échec suffit à le perdre'}.` : `L'item est prêt : tentative d'exo ${l.key}.`);
+    }, light = (a, b) => b.w - a.w, big = exos.filter(x => x.heavy).sort(light).find(x => (x.line?.val || 0) < x.goal);
+    if (big) return heavyGap ? go(heavyGap, runesOf(heavyGap.key)[0], 'Tout le reste est prêt : on repasse la grosse rune.') : tryExo(big);
+    const push = gaps.filter(l => ov.has(l)).sort((a, b) => (goalOf(b) - b.val) * W(b.key) - (goalOf(a) - a.val) * W(a.key))[0];
+    if (push) return go(push, bestSize(push, goalOf(push)), `Tes stats à garder sont en place : on pousse l'over ${push.key} (${push.val} → ${goalOf(push)}).`);
     if (heavyGap) return go(heavyGap, runesOf(heavyGap.key)[0], 'Tout le reste est prêt : on repasse la grosse rune.');
-
-    // 4. Exo, une fois l'item prêt.
-    if (s.goal === 'exo' && s.exo) {
-      const cur = L.find(l => l.key === s.exo.key), l = cur || { key: s.exo.key, val: 0, min: 0, max: 0 };
-      if (l.val < Math.min(s.exo.target, STATS[l.key].unique ? 1 : Infinity)) {
-        const rune = runesOf(l.key)[0];
-        if (l.val + rune.amt > cap(l)) return stop('Exo impossible', `${l.key} dépasserait 101 de poids.`);
-        if (rune.w >= 50) warn.push(price(rune) ? `En moyenne une centaine d'essais : environ ${Math.round(price(rune) * 100).toLocaleString('fr-FR')} kamas de runes, sans compter la remontée de l'item.` : 'En moyenne une centaine d\'essais, et l\'item à remonter après chaque échec.');
-        return go(l, rune, `L'item est prêt : tentative d'exo ${l.key}.`);
-      }
-    }
+    for (const x of exos.filter(x => !x.heavy).sort(light)) { const r = tryExo(x); if (r) return r; }
     // 5. Objectif atteint : reliquat restant en bonus, sans risque.
     if (rel >= 1 - EPS && s.goal !== 'revente') {
       const pool = (overs.length ? overs.filter(() => overs.length === 1) : wanted).filter(l => l.role !== 'ignore' && W(l.key) < HEAVY);
@@ -216,6 +217,6 @@ const Engine = (() => {
     }
     return stop('Objectif atteint : arrête-toi là 🎉', 'Chaque rune de plus risque de casser ce que tu viens de réussir.', 'done');
   }
-  return { TAX, identify, difficulty, goalDifficulty, tune, next, explain, countRunes, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
+  return { TAX, specsOf, identify, difficulty, goalDifficulty, tune, next, explain, countRunes, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

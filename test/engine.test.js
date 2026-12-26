@@ -93,3 +93,14 @@ t('exo tombé : on remonte d\'abord l\'item', () => {
   const b = mk(50, 'beau'); A.equal(b.kind, 'done'); A.match(b.warn.join(), /exo PA est tombé/);
   const nat = E.next({ lines: [...E.defaults(L(30, 20, 10, 10, 10), 'beau'), { key: 'PA', val: 0, min: 1, max: 1, target: 1, role: 'garder' }], level: 60, goal: 'beau', reliquat: 0, prices: {}, style: 'prudent' }); A.equal(nat.line, 'PA'); // PA naturel : inchangé
 });
+t('plusieurs overs et exos : ordre, cumul et limites', () => {
+  const N = E.defaults(L(50, 20, 10, 10, 10), 'mixte'), run = (lines, specs, x = {}) => E.next({ lines, level: 60, goal: 'mixte', specs, reliquat: 0, prices: {}, style: 'prudent', ...x }), V = { key: 'Vitalité', target: 100 }, P = { key: 'Puissance', target: 30 }, C = { key: 'Arme de chasse', target: 1 }, PA = { key: 'PA', target: 1 }, up = (k, v) => N.map(l => l.key === k ? { ...l, val: v } : l), ex = k => ({ key: k, val: 1, min: 0, max: 0, target: 1, role: 'garder' });
+  A.equal(run(N.map(l => l.key === 'Vitalité' ? { ...l, val: 40 } : l), [P, C]).line, 'Vitalité'); // le jet naturel d'abord
+  A.equal(run(N, [C, P, V, PA]).line, 'PA'); // la loterie avant ce qu'elle casserait
+  A.equal(run([...N, ex('PA')], [C, P, V, PA]).line, 'Puissance'); // 20 de poids à gagner contre 10
+  A.equal(run(up('Puissance', 30), [C, P, V]).line, 'Vitalité');
+  const both = N.map(l => l.key === 'Puissance' ? { ...l, val: 30 } : l.key === 'Vitalité' ? { ...l, val: 100 } : l); A.equal(run(both, [C, P, V]).line, 'Arme de chasse'); A.equal(run([...both, ex('Arme de chasse')], [C, P, V]).kind, 'done');
+  const T = E.specsOf({ goal: 'mixte', lines: N, specs: [P, C, { key: 'Puissance', target: 999 }] }); A.deepEqual(T.map(x => [x.t, x.w]), [['over', 20], ['exo', 5], ['over', 60]]); // plafond : 50 de Puissance = 100 de poids
+  A.equal(E.goalDifficulty({ goal: 'mixte', lines: N, level: 60, specs: [P, PA] }).label, 'Loterie'); A.ok(E.goalDifficulty({ goal: 'mixte', lines: N, level: 60, specs: [P, C] }).d > E.goalDifficulty({ goal: 'over', lines: N, level: 60, specs: [P] }).d);
+  A.deepEqual(E.specsOf({ goal: 'over', lines: N, over: P }).map(x => x.key), ['Puissance']); A.deepEqual(E.specsOf({ goal: 'beau', lines: N, specs: [P] }), []); // ancienne FM reprise, autre objectif
+});
