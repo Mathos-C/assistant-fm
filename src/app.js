@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmt = n => Math.round(n || 0).toLocaleString('fr-FR');
 // Prix des runes et carnet : un jeu de données par serveur. Le reste est commun.
-const SERVERS = ['Dakal', 'Draconiros', 'Brial', 'Hell Mina', 'Imagiro', 'Kourial', 'Mikhal', 'Ombre', 'Orukam', 'Rafal', 'Salar', 'Tal Kasha', 'Tylezia'], SCOPED = ['prices', 'pdates', 'psrc', 'carnet', 'res', 'coefs', 'marche'];
+const SERVERS = ['Dakal', 'Draconiros', 'Brial', 'Hell Mina', 'Imagiro', 'Kourial', 'Mikhal', 'Ombre', 'Orukam', 'Rafal', 'Salar', 'Tal Kasha', 'Tylezia'], SCOPED = ['prices', 'pdates', 'psrc', 'carnet', 'res', 'coefs', 'marche', 'brise'];
 let server = 'Dakal';
 const skey = (k, srv = server) => 'fm.' + (SCOPED.includes(k) ? srv + '.' : '') + k;
 const load = (k, d, srv) => { try { return JSON.parse(localStorage.getItem(skey(k, srv))) ?? d; } catch { return d; } };
@@ -18,6 +18,7 @@ const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête t
   const s = load('server'); if (SERVERS.includes(s)) server = s;
   else try { for (const k of SCOPED) { const v = localStorage.getItem('fm.' + k); if (v && !localStorage.getItem(skey(k, 'Dakal'))) localStorage.setItem(skey(k, 'Dakal'), v); } localStorage.setItem('fm.server', '"Dakal"'); } catch { /* stockage indisponible */ }
 }
+const regles = { ventes: 10, marge: 20, ...load('regles', {}) };
 let S = null, prices = load('prices', {}), pdates = load('pdates', {}), hist = load('hist', []), stats = load('stats', {}), tries = load('tries', []);
 let pricing = false, studying = false, study = null, studies = {}, plan = null;
 let video = null, anchor = null, live = false, pip = null, advice = null, lastPrint = '', cand = null, busy = false, missing = 0;
@@ -280,7 +281,7 @@ function absorb(r) {
   if (r.sales && (!r.salesName || Market.same(r.salesName, s.name))) { s.sales = r.sales; if (r.day) s.days[r.day.date] = r.day; }
   return true;
 }
-const assessStudy = () => Market.assess({ ...(study || {}), prices, craft: study ? doneCost(canon(study.name)) : 0 });
+const assessStudy = () => Market.assess({ ...(study || {}), prices, rules: regles, craft: study ? doneCost(canon(study.name)) : 0 });
 const k0 = n => n == null ? '—' : fmt(n);
 function studyCard() {
   const a = assessStudy();

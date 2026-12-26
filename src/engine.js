@@ -83,13 +83,14 @@ const Engine = (() => {
     if (!hits.length || new Set(hits.map(h => h[1])).size > 1) return null;
     return { name: hits.length === 1 ? hits[0][0] : '', level: hits[0][1] };
   }
-  // Difficulté de 0 à 1 : niveau, nombre de lignes, part des stats à garder. Une grosse rune aide
+  // Difficulté de 0 à 1 : niveau, nombre de lignes, poids du jet parfait et stats à garder. Une grosse rune aide
   // un peu (sa chute donne du reliquat). Le sens vient du tuto ; le dosage est une estimation.
   function difficulty(lines, level) {
     const L = lines.filter(l => l.max > 0), clamp = x => Math.max(0, Math.min(1, x)), kept = L.filter(l => l.role !== 'sacrifier' && l.role !== 'ignore').length;
     const heavy = L.some(l => W(l.key) >= HEAVY), lv = level || 100;
-    const d = clamp(0.5 * lv / 200 + 0.3 * clamp((L.length - 2) / 7) + 0.2 * clamp((kept - 2) / 6) - (heavy ? 0.08 : 0));
-    const why = [level ? `niveau ${level}` : 'niveau inconnu', `${L.length} ligne${L.length > 1 ? 's' : ''}, dont ${kept} à garder`, heavy ? 'une grosse rune, dont la chute donne du reliquat' : 'pas de grosse rune pour créer du reliquat'];
+    const P = L.reduce((s, l) => s + l.max * W(l.key), 0); // poids d'un jet parfait : nombre de lignes et runes lourdes comptent
+    const d = clamp(0.35 * lv / 200 + 0.25 * clamp((L.length - 2) / 8) + 0.15 * clamp((kept - 2) / 6) + 0.25 * clamp((P - 30) / 620) - (heavy ? 0.06 : 0));
+    const why = [level ? `niveau ${level}` : 'niveau inconnu', `${L.length} ligne${L.length > 1 ? 's' : ''}, dont ${kept} à garder`, `${Math.round(P)} de poids au maximum`, heavy ? 'une grosse rune, dont la chute donne du reliquat' : 'pas de grosse rune pour créer du reliquat'];
     return { d, label: d < 0.35 ? 'Facile' : d < 0.6 ? 'Moyenne' : 'Difficile', why };
   }
 

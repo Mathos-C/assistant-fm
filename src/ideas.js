@@ -1,5 +1,5 @@
 // ---------- Idées d'items : sélection meta + carnet de prix ----------
-const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name && !/^niv\b/i.test(c.name)).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
+const cleanCarnet = o => Object.fromEntries(Object.values(o || {}).filter(c => c?.name && !/^niv\b/i.test(c.name)).map(c => [String(c.name), { name: String(c.name), lvl: num(c.lvl), added: num(c.added), t: num(c.t), floor: num(c.floor), median: num(c.median), perDay: c.perDay == null ? null : num(c.perDay), level: ['yes', 'maybe', 'wait', 'no'].includes(c.level) ? c.level : '', title: String(c.title || ''), target: num(c.target), budget: num(c.budget), margin: c.margin == null ? null : num(c.margin), strat: String(c.strat || ''), hist: Array.isArray(c.hist) ? c.hist.slice(-60) : [] }]));
 // Les items suivis sont les mêmes partout ; seuls leurs prix dépendent du serveur.
 function loadCarnet() {
   const mine = cleanCarnet(load('carnet', {}));
@@ -8,7 +8,6 @@ function loadCarnet() {
 }
 function unfollow(name) { for (const s of SERVERS) { const c = load('carnet', null, s); if (c?.[name]) { delete c[name]; localStorage.setItem(skey('carnet', s), JSON.stringify(c)); } } delete carnet[name]; save('carnet', carnet); }
 let carnet = loadCarnet(), tranche = load('tranche', META.tranches.length - 1);
-const VERDICT = { yes: ['À tenter', 'bonne', 0], maybe: ['Risqué', 'moyenne', 1], wait: ['À compléter', '', 2], no: ['À éviter', 'faible', 4] };
 const flatN = s => s.toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').normalize('NFD').replace(/[^a-z0-9]/g, '');
 const itemIndex = Object.fromEntries(ITEMS.map(i => [flatN(i[0]), i]));
 const statKeys = Object.keys(STATS);
@@ -35,7 +34,8 @@ const F = { q: '', type: '', diff: '', src: 'prises', kind: '', n: 25 };
 const SRC = { prises: ['Les plus prisés', x => x.share > 0 || x.guide.length], deux: ['Confirmés par deux sources', x => x.share > 0 && x.guide.length], maj: ['Modifiés par la bêta', x => x.patch], tous: ['Tous les items du niveau', () => true] };
 function filtered(i) { const q = flatN(F.q); return pool(i).filter(x => SRC[F.src][1](x) && (!q || flatN(x.name).includes(q)) && (!F.type || x.type === F.type) && (!F.diff || x.d.label === F.diff) && (!F.kind || x.kind === F.kind)); }
 const seen = c => c.t > 0, stale = c => !seen(c) || Date.now() - c.t > 3 * DAY, ago = t => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
-const ranked = () => Object.values(carnet).sort((a, b) => (VERDICT[a.level]?.[2] ?? 3) - (VERDICT[b.level]?.[2] ?? 3) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name));
+const stRank = c => { const k = statut(c.name)?.k, i = ST_ORDER.indexOf(k); return i < 0 ? 98 : i; };
+const ranked = () => { const R = new Map(Object.values(carnet).map(c => [c, stRank(c)])); return [...R.keys()].sort((a, b) => R.get(a) - R.get(b) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name)); };
 const toSurvey = () => Object.values(carnet).filter(stale).sort((a, b) => (a.t || 0) - (b.t || 0) || a.added - b.added);
 function follow(name) { const p = potential(name), n = p?.name || name; if (!carnet[n]) carnet[n] = { name: n, lvl: p?.level || 0, added: Date.now(), t: 0, hist: [] }; save('carnet', carnet); }
 // Nom exact malgré une petite erreur de lecture.
@@ -44,25 +44,25 @@ const canon = n => itemIndex[flatN(n)]?.[0] || ITEMS.find(i => Market.same(i[0],
 function noteStudy() {
   if (!study || (!study.offers.length && !study.sales)) return;
   const a = assessStudy(), n = canon(study.name); follow(n); const c = carnet[n];
-  Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0 });
+  Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0, margin: a.margin ?? null, strat: a.strat?.name || '' });
   const day = new Date().toISOString().slice(0, 10), last = c.hist.at(-1); if (last?.[0] === day) c.hist.pop(); c.hist = [...c.hist, [day, Math.round(c.floor), c.median]].slice(-60);
   save('carnet', carnet); keepMarket(n);
 }
 const nextUp = () => toSurvey().find(c => !study || !Market.same(c.name, study.name));
-const pill = c => { const v = VERDICT[c.level]; return !seen(c) ? '<span class="mut">prix à relever</span>' : `<span class="pill ${v?.[1] || ''}">${v?.[0] || '—'}</span>`; };
-const followBtn = n => carnet[n] ? pill(carnet[n]) : `<button data-fol="${esc(n)}">Suivre</button>`;
+const pill = c => stPill(statut(c.name));
+const followBtn = n => carnet[n] ? '<span class="mut">Dans ton carnet</span>' : `<button data-fol="${esc(n)}">Suivre</button>`;
 function drawIdeas() {
   tranche = Math.max(0, Math.min(META.tranches.length - 1, tranche | 0)); const t = META.tranches[tranche], list = filtered(tranche), sel = list.slice(0, F.n);
   $('tranches').innerHTML = META.tranches.map((x, i) => `<button data-tr="${i}" aria-pressed="${i === tranche}">${x.min === x.max ? x.min : `${x.min} à ${x.max}`}</button>`).join('');
   $('msrc').textContent = `D'après ${t.n} builds publics récents de DofusRoom (${META.date}) et les guides de Guidactik. ${list.length} item${list.length > 1 ? 's' : ''} pour ces filtres.`;
   const types = [...new Set(pool(tranche).map(x => x.type))].sort((a, b) => a.localeCompare(b)); if (F.type && !types.includes(F.type)) F.type = '';
   $('ftype').innerHTML = '<option value="">Tous</option>' + types.map(x => `<option ${x === F.type ? 'selected' : ''}>${esc(x)}</option>`).join('');
-  $('meta').innerHTML = sel.map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span>${x.guide.length ? `<br><span class="src2">Aussi cité par Guidactik (${esc([...new Set(x.guide.map(g => g[2]))].join(', '))})</span>` : ''}${x.patch ? '<br><span class="src2 o">Change dans la bêta</span>' : ''}</td><td>${x.share ? `<div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.max(1, Math.round(x.share * 100))} %` : '<span class="mut">—</span>'}</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${followBtn(x.name)}</td></tr>`).join('') || '<tr><td>Aucun item pour ces filtres.</td></tr>';
+  $('meta').innerHTML = sel.map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span>${x.guide.length ? `<br><span class="src2">Aussi cité par Guidactik (${esc([...new Set(x.guide.map(g => g[2]))].join(', '))})</span>` : ''}${x.patch ? '<br><span class="src2 o">Change dans la bêta</span>' : ''}</td><td>${x.share ? `<div class="share"><i style="width:${Math.round(x.share * 100)}%"></i></div>${Math.max(1, Math.round(x.share * 100))} %` : '<span class="mut">—</span>'}</td><td>${x.kind === 'jet' ? `Jet à améliorer <span class="mut">(${Math.round(x.span)} de poids)</span>` : 'Over ou exo <span class="mut">(jet presque fixe)</span>'}</td><td><span class="pill ${{ Facile: 'bonne', Moyenne: 'moyenne', Difficile: 'faible' }[x.d.label]}">${x.d.label}</span></td><td>${stPill(statut(x.name))}</td><td>${followBtn(x.name)}</td></tr>`).join('') || '<tr><td>Aucun item pour ces filtres.</td></tr>';
   $('more').hidden = list.length <= F.n; $('more').textContent = `Afficher plus (${list.length - sel.length} restants)`; $('folall').textContent = `Suivre les ${Math.min(10, sel.length)} premiers`; $('folall').disabled = !sel.length;
   const all = ranked(), need = toSurvey();
   $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items ci-dessus, ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
-  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}</td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
+  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
@@ -76,6 +76,6 @@ for (const [id, k] of [['fq', 'q'], ['ftype', 'type'], ['fdiff', 'diff'], ['fsrc
 $('fsrc').innerHTML = Object.entries(SRC).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('');
 $('survey').onclick = () => { study = null; $('hdv').click(); touring = true; drawStudy(); };
 function drawTips() {
-  const best = ranked().filter(c => ['yes', 'maybe'].includes(c.level) && c.budget > 0).slice(0, 3);
+  const best = ranked().filter(c => ['rentable', 'risque', 'over'].includes(statut(c.name)?.k) && c.budget > 0).slice(0, 3);
   $('tips').innerHTML = best.map(c => `<div class="jr"><span><b>${esc(c.name)}</b> <span class="mut">relevé ${ago(c.t)}</span></span><span style="margin-left:auto">${pill(c)} achat ${fmt(c.floor)}, beau jet ${fmt(c.target)}</span></div>`).join('') || '<p class="mut">Relève les prix de quelques items pour voir ici les plus prometteurs.</p>';
 }

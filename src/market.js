@@ -52,7 +52,7 @@ const Market = (() => {
     if (bad.size) a.notes.unshift(`${[...bad].map(o => o.price.toLocaleString('fr-FR')).join(', ')} : prix sans doute mal lu, non compté. Retire-le ou garde-le dans la liste.`);
     const buy = p.craft > 0 && p.craft < a.floor ? p.craft : a.floor; a.strats = a.floor ? strategies({ rated: a.rated, base: buy, median: p.sales?.median, prices: p.prices || {} }) : [];
     const s = a.strats.find(x => x.room > 0 && x.ease !== 'loterie');
-    if (s && ['no', 'wait'].includes(a.level) && !a.todo.length && a.perDay >= 0.5) {
+    if (s && ['no', 'wait'].includes(a.level) && !a.todo.length && a.perDay >= (p.rules?.ventes ?? 10)) {
       const far = s.times > 3, jet = a.level === 'no' ? 'Le jet seul ne rapporte rien ici' : 'Aucun beau jet n\'est en vente';
       Object.assign(a, { level: 'maybe', title: `Vise plutôt : ${s.name}`, why: `${jet}, mais les versions « ${s.name} » sont affichées dès ${s.from.toLocaleString('fr-FR')}.${far ? ` C'est ${Math.round(s.times)} fois le prix médian vendu : peu d'acheteurs paient ce prix, teste avec un seul exemplaire.` : ''}`, target: s.from, budget: s.budget, buy, minCost: s.runes, strat: s });
     }
@@ -69,7 +69,7 @@ const Market = (() => {
     const nice = all.filter(o => !o.group && o.q >= 0.7).sort((a, b) => a.unit - b.unit); if (!nice.length) return { ...base, near: [] };
     return { ...base, trust: 'Faible', near: nice.slice(0, 3), quick: nice[0].unit, slow: Math.round(nice[nice.length >> 1].unit * 1.5), why: `Aucune version « ${label} » en vente parmi les offres lues : le prix d'un bon jet sans over ni exo sert de minimum.` };
   }
-  function jetVerdict({ craft = 0, name, tpl, offers: all = [], sales, prices = {} }) {
+  function jetVerdict({ rules = { ventes: 10, marge: 20 }, craft = 0, name, tpl, offers: all = [], sales, prices = {} }) {
     // On FM un exemplaire à la fois : les lots ne servent de référence qu'à défaut d'offre à l'unité.
     const singles = all.filter(o => o.lot === 1), lots = all.filter(o => o.lot > 1), offers = singles.length ? singles : all;
     const todo = [], notes = [];
@@ -84,7 +84,8 @@ const Market = (() => {
     if (floor && sales && floor < sales.median * 0.8) notes.push(`La moins chère est ${Math.round((1 - floor / sales.median) * 100)} % sous le prix médian vendu : regarde son jet, c'est peut-être une bonne affaire.`);
     if (lots.length) notes.push(`Cet item se vend aussi par lots, dès ${Math.round(Math.min(...lots.map(o => o.unit))).toLocaleString('fr-FR')} l'unité : beaucoup d'acheteurs ne regardent sans doute pas le jet.`);
     if (todo.length) return { ...base, level: 'wait', title: 'Étude en cours', why: '' };
-    if (perDay < 0.5) return { ...base, level: 'no', title: 'À éviter', why: 'Il se vend moins d\'une fois tous les deux jours : tes kamas resteraient bloqués.' };
+    if (perDay < rules.ventes) return { ...base, level: 'no', title: 'À éviter', why: `Il se vend environ ${perDay < 1 ? 'moins d\'une fois' : Math.round(perDay) + ' fois'} par jour, il en faut au moins ${rules.ventes} : tes kamas resteraient bloqués.` };
+    if (perDay < rules.ventes * 2) notes.push(`Ventes justes : environ ${Math.round(perDay)} par jour.`);
     const plain = rated.filter(o => !o.special.length), good = plain.filter(o => o.q >= 0.85);
     if (!tpl.some(t => t.max > t.min)) return { ...base, level: 'no', title: 'Rien à améliorer', why: 'Toutes ses stats sont fixes : seul un over ou un exo changerait sa valeur.' };
     if (!good.length) return { ...base, level: 'wait', title: 'Aucun beau jet lu', why: 'Survole aussi les offres plus chères. S\'il n\'y a vraiment aucun beau jet en vente, le prix à viser est inconnu : teste avec un seul exemplaire.' };
@@ -102,12 +103,13 @@ const Market = (() => {
     }
     // Plus l'item est difficile, plus il faut de marge pour les échecs.
     const item = Engine.identify(tpl, name), diff = Engine.difficulty(tpl, item?.level); notes.push(`Difficulté ${diff.label.toLowerCase()} : ${diff.why.join(', ')}.`);
-    const lo = 1.5 * (0.8 + diff.d * 0.6), hi = 4 * (0.7 + diff.d);
-    const out = { ...base, diff, target, budget, make, buy: base0, minCost: missing ? null : Math.round(min) };
+    const spend = min * (1.5 + 3 * diff.d), margin = missing ? null : (target * 0.98 - base0 - spend) / (base0 + spend), pc = Math.round(margin * 100);
+    const out = { ...base, margin, spend: Math.round(spend), diff, target, budget, make, buy: base0, minCost: missing ? null : Math.round(min) };
     if (missing) return { ...out, level: 'maybe', title: 'Possible, à chiffrer', why: 'L\'écart de prix est là, mais il manque des prix de runes pour estimer le coût.' };
-    if (min * lo > budget) return { ...out, level: 'no', title: 'Trop cher en runes', why: 'Même avec de la réussite, les runes mangeraient le bénéfice.' };
-    if (min * hi > budget) return { ...out, level: 'maybe', title: 'Risqué', why: 'Rentable seulement si les runes passent bien.' };
-    return { ...out, level: 'yes', title: 'Ça vaut le coup d\'essayer', why: 'L\'écart de prix laisse de la place pour plusieurs échecs.' };
+    if (margin < 0) return { ...out, level: 'no', title: 'Trop cher en runes', why: 'En comptant les échecs probables, les runes mangeraient le bénéfice.' };
+    if (margin * 100 < rules.marge) return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Marge estimée à ${pc} % en comptant les échecs probables, sous les ${rules.marge} % visés.` };
+    if (diff.label === 'Difficile') return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Marge estimée à ${pc} %, mais cet item est difficile à FM.` };
+    return { ...out, level: 'yes', title: 'Rentable', why: `Marge estimée à ${pc} % en comptant les échecs probables.` };
   }
 
   // ---------- Lecture ----------

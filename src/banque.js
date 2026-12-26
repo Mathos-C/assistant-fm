@@ -1,6 +1,6 @@
 // ---------- Banque d'items : filtrer par stats, comparer, FM ou briser ----------
-let coefs = load('coefs', {}); const B0 = () => ({ q: '', min: 1, max: 200, stats: {}, cats: [], arms: [], get: [], but: '', set: '', n: 50 }), MAXSEL = 5;
-const B = { ...B0(), tri: 'nom', dir: 1, sel: [], open: load('bopen', ['niv', 'cat', 'prim']), more: '' };
+let coefs = load('coefs', {}); const B0 = () => ({ q: '', min: 1, max: 200, stats: {}, cats: [], arms: [], get: [], st: [], set: '', n: 50 }), MAXSEL = 5;
+const B = { ...B0(), tri: 'nom', dir: 1, sel: [], open: load('bopen', ['niv', 'st', 'cat', 'prim']), more: '' };
 // Mêmes rubriques, même ordre et mêmes noms que l'Encyclopédie du jeu.
 const el = { Neutre: '#c9c6dc', Terre: '#c98d4d', Feu: '#ff8a5c', Eau: '#6db4ff', Air: '#86e09a' };
 const GROUPS = {
@@ -34,18 +34,14 @@ function runeCost(x) {
   return { t: Math.round(t), missing };
 }
 function verdictOf(x) {
-  const d = Engine.difficulty(x.lines, x.level), b = breaking(x), c = costOf(x.name), seuil = b.v && c ? c.v / b.v * 100 : 0, k = coefs[x.name]?.[0] || 0, gain = k && b.v && c ? b.v * k / 100 - c.v : null, o = { d, b, c, seuil, k, gain };
-  if (popular(x.name)) return { ...o, t: d.label === 'Difficile' ? 'À FM, mais difficile' : 'À FM', cl: d.label === 'Difficile' ? 'moyenne' : 'bonne', why: 'Souvent porté ou cité : un beau jet a des chances de se vendre.' };
-  if (gain != null) return { ...o, t: gain > 0 ? 'À briser' : 'Ne pas briser', cl: gain > 0 ? 'bonne' : 'faible', why: `Au coefficient ${k} %, tu ${gain > 0 ? 'gagnes' : 'perds'} ${fmt(Math.abs(gain))} par item.` };
-  if (seuil) return { ...o, t: seuil <= 150 ? 'Bon candidat au brisage' : seuil <= 500 ? 'Brisage à tester' : 'Peu d\'intérêt', cl: seuil <= 150 ? 'bonne' : seuil <= 500 ? 'moyenne' : 'faible', why: `Peu porté. Rentable à briser si son coefficient dépasse ${fmt(Math.ceil(seuil))} %.` };
-  return { ...o, t: 'Prix à relever', cl: '', why: `Peu porté : plutôt à briser qu'à FM. ${b.missing.length ? 'Il manque des prix de runes. ' : ''}${c ? '' : 'Il manque son prix d\'achat ou de fabrication.'}` };
+  const b = breaking(x), c = costOf(x.name), seuil = b.v && c ? c.v / b.v * 100 : 0, k = coefs[x.name]?.[0] || 0, gain = k && b.v && c ? b.v * k / 100 - c.v : null;
+  return { d: Engine.difficulty(x.lines, x.level), b, c, seuil, k, gain, st: statut(x.name) };
 }
+const gainTxt = v => v.gain == null ? '' : `Au coefficient ${v.k} %, tu ${v.gain > 0 ? 'gagnes' : 'perds'} ${fmt(Math.abs(v.gain))} par item.`;
 const priceOf = x => buyRef(x.name);
 function found() {
-  const q = flatN(B.q), st = Object.entries(B.stats); let L = bank.filter(x => x.level >= B.min && x.level <= B.max && (!q || flatN(x.name).includes(q) || flatN(x.set).includes(q)) && (!B.set || x.set === B.set) && (!B.cats.length || B.cats.includes(catOf(x))) && (!B.arms.length || B.arms.includes(x.type)) && B.get.every(g => g === 'craft' ? recipe(x.name) : x.drop) && st.every(([k, min]) => x.lines.some(l => l.key === k && l.max >= Math.max(1, min))));
-  // Règles de brisage : peu porté, non dropable, fabricable, et lourd en stats.
-  if (B.but === 'briser') L = L.filter(x => !popular(x.name) && !x.drop && x.sale && recipe(x.name)); if (B.but === 'fm') L = L.filter(x => popular(x.name) && x.sale);
-  const val = { nom: null, cat: x => x.type, niveau: x => x.level, prix: x => priceOf(x) || null, porte: x => wornBy[x.name]?.s || 0, seuil: x => verdictOf(x).seuil || null, poids: breakWeight }[B.tri] || (B.tri.startsWith('s:') ? x => x.lines.find(l => l.key === B.tri.slice(2))?.max ?? null : null);
+  const q = flatN(B.q), st = Object.entries(B.stats); let L = bank.filter(x => x.level >= B.min && x.level <= B.max && (!q || flatN(x.name).includes(q) || flatN(x.set).includes(q)) && (!B.set || x.set === B.set) && (!B.cats.length || B.cats.includes(catOf(x))) && (!B.arms.length || B.arms.includes(x.type)) && B.get.every(g => g === 'craft' ? recipe(x.name) : x.drop) && (!B.st.length || B.st.includes(statut(x.name)?.k)) && st.every(([k, min]) => x.lines.some(l => l.key === k && l.max >= Math.max(1, min))));
+  const val = { nom: null, cat: x => x.type, niveau: x => x.level, prix: x => priceOf(x) || null, porte: x => wornBy[x.name]?.s || 0, seuil: x => verdictOf(x).seuil || null, poids: breakWeight, statut: x => { const i = ST_ORDER.indexOf(statut(x.name)?.k); return i < 0 ? null : i; } }[B.tri] || (B.tri.startsWith('s:') ? x => x.lines.find(l => l.key === B.tri.slice(2))?.max ?? null : null);
   if (!val) return L.sort((a, b) => a.name.localeCompare(b.name, 'fr') * B.dir); const V = new Map(L.map(x => [x, val(x)]));
   return L.sort((a, b) => { const p = V.get(a), r = V.get(b); return p === null || r === null ? (p === null) - (r === null) || a.name.localeCompare(b.name, 'fr') : (typeof p === 'string' ? p.localeCompare(r, 'fr') : p - r) * B.dir || a.name.localeCompare(b.name, 'fr'); });
 }
@@ -53,7 +49,7 @@ const rng = l => STATS[l.key].unique ? 'Oui' : l.min === l.max ? `${l.max}` : `$
 function compareHtml(X) {
   const V = X.map(verdictOf), keys = [...new Set(X.flatMap(x => x.lines.map(l => l.key)))], tr = (t, f) => `<tr><th scope="row">${t}</th>${X.map((x, i) => `<td>${f(x, V[i])}</td>`).join('')}</tr>`;
   return `<table class="cmp"><thead><tr><th></th>${X.map(x => `<th><b>${esc(x.name)}</b><br><span class="mut">${esc(x.type)}, niveau ${x.level}</span><br><button class="link nm" data-sel="${esc(x.name)}">Retirer</button></th>`).join('')}</tr></thead><tbody>
-  ${tr('Conseil', (x, v) => `<span class="pill ${v.cl}">${v.t}</span><br><span class="mut">${esc(v.why)}</span>`)}
+  ${tr('Statut', (x, v) => `${stPill(v.st)}<br><span class="mut">${esc(v.st?.why || 'Peu porté, et rien de relevé pour l\'instant.')}</span>`)}
   ${tr('Porté par', x => wornBy[x.name] ? `${Math.max(1, Math.round(wornBy[x.name].s * 100))} % <span class="mut">des builds ${wornBy[x.name].t}</span>` : '<span class="mut">rare</span>')}
   ${tr('Cité par un guide', x => GUIDE[x.name] ? `Oui <span class="mut">(${esc([...new Set(GUIDE[x.name].map(g => g[2]))].join(', '))})</span>` : 'Non')}
   ${tr('Difficulté de FM', (x, v) => `${v.d.label}<br><span class="mut">${esc(v.d.why.slice(0, 2).join(', '))}</span>`)}
@@ -61,29 +57,30 @@ function compareHtml(X) {
   ${tr('Obtenir l\'item', (x, v) => v.c ? `${fmt(v.c.v)} <span class="mut">(${v.c.how})</span>` : '<span class="mut">prix à relever</span>')}
   ${tr('Runes au brisage', (x, v) => v.b.v ? `${fmt(v.b.v)}<br><span class="mut">à 100 %, ${v.b.focus ? `focus ${esc(v.b.focus)}` : 'sans focus'}</span>` : `<span class="mut">${v.b.missing.length ? `manque : ${esc(v.b.missing.slice(0, 3).join(', '))}` : '—'}</span>`)}
   ${tr('Rentable à partir de', (x, v) => v.seuil ? `<b>${fmt(Math.ceil(v.seuil))} %</b>` : '—')}
-  ${tr('Coefficient vu en jeu', x => `<input type="number" min="1" max="4000" aria-label="Coefficient de ${esc(x.name)}" data-coef="${esc(x.name)}" value="${coefs[x.name]?.[0] || ''}"> %`)}
+  ${tr('Coefficient vu en jeu', x => `<input type="number" min="1" max="4000" aria-label="Coefficient de ${esc(x.name)}" data-coef="${esc(x.name)}" value="${coefs[x.name]?.[0] || ''}"> %${verdictOf(x).gain == null ? '' : `<br><span class="${verdictOf(x).gain > 0 ? 'pos' : 'neg'}">${esc(gainTxt(verdictOf(x)))}</span>`}`)}
   ${tr('S\'obtient en combat', x => x.drop ? 'Oui' : 'Non')}
   <tr><th scope="row" colspan="${X.length + 1}" class="sep">Statistiques</th></tr>
   ${keys.map(k => { const best = Math.max(...X.map(x => x.lines.find(l => l.key === k)?.max ?? -1e9)); return tr(esc(k), x => { const l = x.lines.find(l => l.key === k); return l ? `<span class="${X.filter(y => y.lines.some(m => m.key === k)).length > 1 && l.max === best ? 'pos' : ''}">${rng(l)}</span>` : '<span class="mut">—</span>'; }); }).join('')}
-  ${tr('', x => followBtn(x.name))}</tbody></table>`;
+  ${tr('', x => `<div class="row">${briseBtn(x.name)}${followBtn(x.name)}</div>`)}</tbody></table>`;
 }
 const box = (g, v, t, on, c) => `<label class="ck"><input type="checkbox" data-f="${g}" value="${esc(v)}" ${on ? 'checked' : ''}>${c ? `<i style="background:${c}"></i>` : ''}<span>${esc(t)}</span></label>`;
-const nSel = () => ({ cat: B.cats.length, arm: B.arms.length, get: B.get.length + (B.but ? 1 : 0), ...Object.fromEntries(Object.entries(GROUPS).map(([k, [, l]]) => [k, l.filter(([s]) => s in B.stats).length])) });
+const nSel = () => ({ cat: B.cats.length, arm: B.arms.length, get: B.get.length, st: B.st.length, ...Object.fromEntries(Object.entries(GROUPS).map(([k, [, l]]) => [k, l.filter(([s]) => s in B.stats).length])) });
 function drawSide() {
   const n = nSel(), grp = (id, t, html) => `<div class="grp"><button class="gh" data-grp="${id}" aria-expanded="${B.open.includes(id)}"><span>${t}${n[id] ? ` <em>${n[id]}</em>` : ''}</span><b aria-hidden="true">${B.open.includes(id) ? '−' : '+'}</b></button>${B.open.includes(id) ? `<div class="gb">${html}</div>` : ''}</div>`;
   $('bside').innerHTML = grp('niv', 'Niveaux', `<div class="row">de <input type="number" min="1" max="200" data-n="min" aria-label="Niveau minimum" value="${B.min}"> à <input type="number" min="1" max="200" data-n="max" aria-label="Niveau maximum" value="${B.max}"></div>`)
+    + grp('st', 'Statuts', ST_ORDER.map(k => box('st', k, STATUTS[k][0], B.st.includes(k))).join(''))
     + grp('cat', 'Catégories', CATS.map(c => box('cats', c, c, B.cats.includes(c))).join(''))
     + Object.entries(GROUPS).map(([id, [t, l]]) => grp(id, t, l.map(([k, name, c]) => `<div class="cks">${box('stat', k, name || k, k in B.stats, c)}${k in B.stats ? `<input type="number" data-min="${esc(k)}" aria-label="Minimum ${esc(name || k)}" placeholder="min" value="${B.stats[k] || ''}">` : ''}</div>`).join(''))).join('')
     + grp('arm', 'Catégories d\'armes', ARMS.map(c => box('arms', c, c, B.arms.includes(c))).join(''))
-    + grp('get', 'Moyens d\'obtention / utilité', box('get', 'craft', 'Fabricable', B.get.includes('craft')) + box('get', 'drop', 'S\'obtient en combat', B.get.includes('drop')) + box('but', 'fm', 'Items à FM', B.but === 'fm') + box('but', 'briser', 'Items à briser', B.but === 'briser'));
+    + grp('get', 'Moyens d\'obtention / utilité', box('get', 'craft', 'Fabricable', B.get.includes('craft')) + box('get', 'drop', 'S\'obtient en combat', B.get.includes('drop')));
 }
 function drawBanque() {
   const L = found(), S1 = L.slice(0, B.n), X = B.sel.map(n => byName[n]), keys = Object.keys(B.stats); if (!$('bside').contains(document.activeElement) || document.activeElement.type !== 'number') drawSide();
   $('bsel').hidden = !X.length; if (X.length) { $('bseltitle').textContent = `Comparaison (${X.length} sur ${MAXSEL}), prix de ${server}`; $('bcmp').innerHTML = compareHtml(X); }
   const th = (k, t, c = '') => `<th class="${c}"><button class="srt" data-tri="${esc(k)}" aria-label="Trier par ${esc(t)}">${esc(t)}${B.tri === k ? B.dir > 0 ? ' ▲' : ' ▼' : ''}</button></th>`;
-  $('bhead').innerHTML = `<tr><th></th>${th('nom', 'Nom')}${th('cat', 'Catégorie')}${keys.map(k => th('s:' + k, statName(k), 'r')).join('')}${th('porte', 'Porté par', 'r')}${th('niveau', 'Niveau', 'r')}${th('prix', 'Prix moyen', 'r')}</tr>`;
-  $('blist').innerHTML = S1.map(x => { const on = B.sel.includes(x.name), pr = priceOf(x), open = B.more === x.name, v = open || B.but ? verdictOf(x) : null; return `<tr class="${on ? 'on' : ''}"><td><input type="checkbox" data-sel="${esc(x.name)}" aria-label="Comparer ${esc(x.name)}" ${on ? 'checked' : ''} ${!on && B.sel.length >= MAXSEL ? 'disabled' : ''}></td><td><button class="link nm" data-more="${esc(x.name)}" aria-expanded="${open}">${esc(x.name)}</button>${B.but ? `<br><span class="pill ${v.cl}">${v.t}</span>` : ''}</td><td>${esc(x.type)}${recipe(x.name) ? ' <span class="tg">craft</span>' : ''}${x.drop ? ' <span class="tg">combat</span>' : ''}</td>${keys.map(k => `<td class="r"><b>${rng(x.lines.find(l => l.key === k))}</b></td>`).join('')}<td class="r">${wornBy[x.name] ? Math.max(1, Math.round(wornBy[x.name].s * 100)) + ' %' : '<span class="mut">—</span>'}</td><td class="r">${x.level}</td><td class="r">${pr ? `<b>${fmt(pr)}</b>` : '<span class="mut">—</span>'}</td></tr>${open ? `<tr class="dt"><td></td><td colspan="${5 + keys.length}"><ul class="stl">${x.lines.map(l => `<li class="${l.max < 0 ? 'neg' : ''}">${STATS[l.key].unique ? '' : `<b>${rng(l)}</b> `}${esc(l.key)}</li>`).join('')}</ul>${x.set ? `<p><button class="link" data-set="${esc(x.set)}">${esc(x.set)}</button></p>` : ''}<p>${B.but ? '' : `<span class="pill ${v.cl}">${v.t}</span> `}<span class="mut">${esc(v.why)}</span></p><div class="row">${followBtn(x.name)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7">Aucun équipement ne correspond à ces filtres.</td></tr>';
-  const chips = [...(B.set ? [['set', B.set]] : []), ...B.cats.map(c => ['cats:' + c, c]), ...B.arms.map(c => ['arms:' + c, c]), ...keys.map(k => ['stat:' + k, statName(k) + (B.stats[k] ? ` ≥ ${B.stats[k]}` : '')])];
+  $('bhead').innerHTML = `<tr><th></th>${th('nom', 'Nom')}${th('statut', 'Statut')}${th('cat', 'Catégorie')}${keys.map(k => th('s:' + k, statName(k), 'r')).join('')}${th('porte', 'Porté par', 'r')}${th('niveau', 'Niveau', 'r')}${th('prix', 'Prix moyen', 'r')}</tr>`;
+  $('blist').innerHTML = S1.map(x => { const on = B.sel.includes(x.name), pr = priceOf(x), open = B.more === x.name, v = open ? verdictOf(x) : null; return `<tr class="${on ? 'on' : ''}"><td><input type="checkbox" data-sel="${esc(x.name)}" aria-label="Comparer ${esc(x.name)}" ${on ? 'checked' : ''} ${!on && B.sel.length >= MAXSEL ? 'disabled' : ''}></td><td><button class="link nm" data-more="${esc(x.name)}" aria-expanded="${open}">${esc(x.name)}</button></td><td>${stPill(statut(x.name))}</td><td>${esc(x.type)}${recipe(x.name) ? ' <span class="tg">craft</span>' : ''}${x.drop ? ' <span class="tg">combat</span>' : ''}</td>${keys.map(k => `<td class="r"><b>${rng(x.lines.find(l => l.key === k))}</b></td>`).join('')}<td class="r">${wornBy[x.name] ? Math.max(1, Math.round(wornBy[x.name].s * 100)) + ' %' : '<span class="mut">—</span>'}</td><td class="r">${x.level}</td><td class="r">${pr ? `<b>${fmt(pr)}</b>` : '<span class="mut">—</span>'}</td></tr>${open ? `<tr class="dt"><td></td><td colspan="${6 + keys.length}"><ul class="stl">${x.lines.map(l => `<li class="${l.max < 0 ? 'neg' : ''}">${STATS[l.key].unique ? '' : `<b>${rng(l)}</b> `}${esc(l.key)}</li>`).join('')}</ul>${x.set ? `<p><button class="link" data-set="${esc(x.set)}">${esc(x.set)}</button></p>` : ''}<p class="mut">Difficulté ${v.d.label.toLowerCase()} : ${esc(v.d.why.slice(0, 3).join(', '))}.</p><p class="mut">${esc(v.st?.why || 'Peu porté, et rien de relevé pour l\'instant.')} ${v.seuil && ['pot', 'brise'].includes(v.st?.k) ? `Rentable à briser au-dessus de ${fmt(Math.ceil(v.seuil))} %.` : ''} ${esc(gainTxt(v))}</p><div class="row">${v.st?.k === 'pot' || v.st?.k === 'brise' || v.k ? `<label class="mut">Coefficient vu en jeu <input type="number" min="1" max="4000" data-coef="${esc(x.name)}" style="width:84px" value="${v.k || ''}"> %</label>` : ''}${briseBtn(x.name)}${followBtn(x.name)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="8">Aucun équipement ne correspond à ces filtres.</td></tr>';
+  const chips = [...(B.set ? [['set', B.set]] : []), ...B.st.map(c => ['st:' + c, STATUTS[c][0]]), ...B.cats.map(c => ['cats:' + c, c]), ...B.arms.map(c => ['arms:' + c, c]), ...keys.map(k => ['stat:' + k, statName(k) + (B.stats[k] ? ` ≥ ${B.stats[k]}` : '')])];
   $('bchips').innerHTML = chips.map(([k, t]) => `<button data-x="${esc(k)}" aria-label="Retirer le filtre ${esc(t)}">${esc(t)} ×</button>`).join('');
   $('bcount').textContent = `${fmt(L.length)} élément${L.length > 1 ? 's' : ''} correspondant à tes critères, ${fmt(L.filter(priceOf).length)} avec un prix sur ${server}.${B.sel.length >= MAXSEL ? ` Maximum ${MAXSEL} items à comparer.` : ''}`;
   $('bmore').hidden = L.length <= B.n; $('bmore').textContent = `Afficher plus (${fmt(L.length - S1.length)} restants)`;
@@ -102,8 +99,8 @@ $('banque').addEventListener('click', e => {
   const b = e.target.closest('button, input[type=checkbox]'); if (!b) return; const d = b.dataset;
   if (d.sel) B.sel = B.sel.includes(d.sel) ? B.sel.filter(n => n !== d.sel) : B.sel.length < MAXSEL ? [...B.sel, d.sel] : B.sel;
   else if (d.grp) { B.open = flip(B.open, d.grp); save('bopen', B.open); drawSide(); return; }
-  else if (d.tri) { if (B.tri === d.tri) B.dir = -B.dir; else { B.tri = d.tri; B.dir = ['nom', 'cat', 'seuil'].includes(d.tri) ? 1 : -1; } }
-  else if (d.more) B.more = B.more === d.more ? '' : d.more; else if (d.set) { B.set = d.set; B.n = 50; } else if (d.fol) follow(d.fol);
+  else if (d.tri) { if (B.tri === d.tri) B.dir = -B.dir; else { B.tri = d.tri; B.dir = ['nom', 'cat', 'seuil', 'statut'].includes(d.tri) ? 1 : -1; } }
+  else if (d.more) B.more = B.more === d.more ? '' : d.more; else if (d.set) { B.set = d.set; B.n = 50; } else if (d.fol) follow(d.fol); else if (d.brise) setBrise(d.brise, true); else if (d.nobrise) setBrise(d.nobrise, false);
   else if (d.x) { const [k, ...r] = d.x.split(':'), v = r.join(':'); if (k === 'set') B.set = ''; else if (k === 'stat') dropStat(v); else B[k] = B[k].filter(x => x !== v); } else return;
   drawBanque();
 });
@@ -113,6 +110,6 @@ $('banque').addEventListener('change', e => {
   if (d.coef) { const v = Math.min(4000, num(t.value)); if (v > 0) coefs[d.coef] = [v, Date.now()]; else delete coefs[d.coef]; save('coefs', coefs); }
   else if (d.n) B[d.n] = Math.max(1, Math.min(200, num(t.value) || (d.n === 'min' ? 1 : 200))); else if (d.min) B.stats[d.min] = num(t.value);
   else if (d.f === 'stat') { if (t.checked) { B.stats[t.value] = 0; B.tri = 's:' + t.value; B.dir = -1; } else dropStat(t.value); }
-  else if (d.f === 'but') { B.but = t.checked ? t.value : ''; B.tri = B.but === 'briser' ? 'poids' : B.but === 'fm' ? 'porte' : 'nom'; B.dir = B.but ? -1 : 1; } else if (d.f) B[d.f] = flip(B[d.f], t.value); else return;
+  else if (d.f) B[d.f] = flip(B[d.f], t.value); else return;
   B.n = 50; t.blur?.(); drawBanque();
 });
