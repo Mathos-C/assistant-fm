@@ -106,7 +106,7 @@ const Market = (() => {
     const todo = [], notes = [];
     if (!tpl?.length) todo.push('Ouvre un item dans l\'HDV, ou choisis son nom ci-dessous s\'il n\'est pas reconnu.');
     if (!offers.length) todo.push('Ouvre l\'item pour afficher ses offres.');
-    else if (offers.filter(o => o.jet).length < Math.min(3, offers.length)) todo.push('Survole au moins 3 offres, une à deux secondes chacune : des moins chères, puis fais défiler la liste et survole aussi des plus chères.');
+    else if (offers.filter(o => o.jet).length < Math.min(3, offers.length)) todo.push('Survole au moins 3 offres, chacune jusqu\'au ✓ : des moins chères, puis fais défiler la liste et survole aussi des plus chères.');
     if (!sales) todo.push('Ouvre le « Cours du marché » (l\'icône de courbe) sur 30 jours.');
     const perDay = sales ? sales.sold / sales.days : null, floor = offers.length ? Math.min(...offers.map(o => o.unit)) : null;
     const rated = tpl?.length ? offers.filter(o => o.jet).map(o => ({ ...o, ref: o, ...quality(o.jet, tpl) })) : [];
@@ -152,9 +152,10 @@ const Market = (() => {
     return memo[k] = hit;
   }
   // Encyclopédie : une ligne par objet, nom à gauche et prix moyen à droite.
+  const turn = { list: 0, offers: 0, sales: 0 }; const zoom = (U, t) => 2.6 * Reader.SCALES[t % 3] / U; // l'agrandissement change à chaque lecture, pour une vraie vérification
   async function readEncy(src, at) {
-    const { x, y, U, H, cat, prix, niv } = at, k = 2.6 / U, top = y + 15 * U, h = Math.min(H - top, 672 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k, hgt = l => l.bbox.y1 - l.bbox.y0;
-    const names = await Reader.ocr(Reader.crop(src, x + 2 * U, top, Math.min(430 * U, cat - x - 38 * U), h, k, true), 6), pr = await Reader.ocr(Reader.crop(src, niv + 48 * U, top, prix - niv + 30 * U, h, k, true, true), 6, '0123456789 ');
+    const { x, y, U, H, cat, prix, niv } = at, k = zoom(U, turn.list), top = y + 15 * U, h = Math.min(H - top, 672 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k, hgt = l => l.bbox.y1 - l.bbox.y0;
+    const [names, pr] = await Promise.all([Reader.ocr(Reader.crop(src, x + 2 * U, top, Math.min(430 * U, cat - x - 38 * U), h, k, true), 6), Reader.ocr(Reader.crop(src, niv + 48 * U, top, prix - niv + 30 * U, h, k, true, true), 6, '0123456789 ')]);
     const hs = pr.lines.map(hgt).sort((a, b) => a - b), hm = hs[hs.length >> 1] || 0, out = [];
     for (const l of names.lines) {
       const t = l.text.replace(/^[^A-Za-zÀ-ÿ"«]+/, '').trim(), p = pr.lines.find(p => Math.abs(mid(p) - mid(l)) < 12 * U && hgt(p) > hm * 0.75), price = p && digits(p.text); if (t.length < 3 || !price) continue;
@@ -163,9 +164,9 @@ const Market = (() => {
     return out;
   }
   async function readList(src, at) {
-    if (at.cat) return readEncy(src, at);
-    const { x, y, U, H } = at, k = 2.6 / U, top = y + 15 * U, h = Math.min(H - top, 628 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k;
-    const names = await Reader.ocr(Reader.crop(src, x - 5 * U, top, 215 * U, h, k, true), 6), pr = await Reader.ocr(Reader.crop(src, x + 285 * U, top, 122 * U, h, k, true, true), 6, '0123456789 ');
+    turn.list++; if (at.cat) return readEncy(src, at);
+    const { x, y, U, H } = at, k = zoom(U, turn.list), top = y + 15 * U, h = Math.min(H - top, 628 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k;
+    const [names, pr] = await Promise.all([Reader.ocr(Reader.crop(src, x - 5 * U, top, 215 * U, h, k, true), 6), Reader.ocr(Reader.crop(src, x + 285 * U, top, 122 * U, h, k, true, true), 6, '0123456789 ')]);
     const out = [];
     for (const l of names.lines) {
       const t = l.text.replace(/^[^A-Za-zÀ-ÿ"«]+/, '').trim(); if (t.length < 3 || /^rune de (?!chasse)/i.test(t)) continue;
@@ -174,28 +175,75 @@ const Market = (() => {
     }
     return out;
   }
-  const cutter = (src, U) => (x, y, w, h, line, noY) => Reader.crop(src, x, y, w, h, 2.6 / U, line, noY);
+  const cutter = (src, U, z = 2.6 / U) => (x, y, w, h, line, noY) => Reader.crop(src, x, y, w, h, z, line, noY);
   const cleanT = t => t.replace(/[^A-Za-zÀ-ÿ0-9'’" -]/g, '').trim();
   async function titleAt(src, U, x, y, w = 330) { return cleanT((await Reader.ocr(cutter(src, U)(x - 5 * U, y - 13 * U, w * U, 26 * U), 7)).text); }
   const wordsOf = (lines, z, dx = 0, dy = 0) => lines.map(l => ({ t: l.text.trim(), x: l.bbox.x0 / z + dx, y: (l.bbox.y0 + l.bbox.y1) / 2 / z + dy, words: l.words.map(w => ({ t: w.text, n: Reader.norm(w.text), x: w.bbox.x0 / z + dx, y: (w.bbox.y0 + w.bbox.y1) / 2 / z + dy })) }));
   const flatWords = L => L.flatMap(l => l.words.map((w, i) => ({ ...w, next: l.words[i + 1]?.n || '' })));
 
-  // Panneau des offres, à partir de la position de « Lot ».
+  // Le nom est plus ou moins haut selon l'item : on retient la hauteur où on a lu un item connu.
+  let titleDy = 118;
+  async function readTitle(src, lot, U) {
+    for (const dy of new Set([titleDy, 118, 136, 127, 145, 154, 109, 100, 172])) { const t = await titleAt(src, U, lot.x + 24 * U, lot.y - dy * U), n = t.length > 2 && !/^niv/i.test(t) && findName(t); if (n) { titleDy = dy; return n; } }
+  }
+  // Panneau déjà lu et vérifié : si seules les lignes survolées ont changé d'aspect, la liste n'a pas bougé.
+  let known = null;
+  function rowsLook(src, lot, U, ys) {
+    const w = 225, h = 20, look = (x, y, w, h) => { const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = w; g.canvas.height = h; g.drawImage(src, x, y, w * U, h * U, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data; let a = 7; for (let i = 0; i < d.length; i += 4) { const m = Math.max(d[i], d[i + 1]); if (m > 170) a = Math.imul(a ^ i, 16777619); } return a; };
+    return { title: look(lot.x + 24 * U, lot.y - (titleDy + 10) * U, 200, 20), rows: ys.map(y => look(lot.x + 5 * U, lot.y + (14 + y - 10) * U, w, h)) };
+  }
+  const lumOf = (src, lot, U, h) => { const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 1; g.canvas.height = Math.ceil(h); g.drawImage(src, lot.x + 92 * U, lot.y + 14 * U, 12 * U, h, 0, 0, 1, g.canvas.height); const px = g.getImageData(0, 0, 1, g.canvas.height).data; return y => { const i = Math.round(y * U) * 4; return px[i] + px[i + 1] + px[i + 2]; }; };
+  const hovered = l => { const s = l.map(o => o.lum).sort((a, b) => a - b), med = s[s.length >> 1]; return l.findIndex(o => o.lum > med + 45); };
   async function readOffers(src, lot, U, H0) {
-    const cut = cutter(src, U), top = lot.y + 14 * U, h = Math.min(H0 - top, 700 * U), k = 2.6 / U, mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k, out = { offers: [] };
-    const lots = await Reader.ocr(cut(lot.x + 4 * U, top, 46 * U, h, true), 6, '01 '), pr = await Reader.ocr(cut(lot.x + 100 * U, top, 134 * U, h, true, true), 6, '0123456789 ');
-    const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 1; g.canvas.height = Math.ceil(h);
-    g.drawImage(src, lot.x + 92 * U, top, 12 * U, h, 0, 0, 1, g.canvas.height); const px = g.getImageData(0, 0, 1, g.canvas.height).data;
+    const k = known; if (k && k.n >= 2 && k.x === lot.x && k.y === lot.y && k.U === U) {
+      const now = rowsLook(src, lot, U, k.offers.map(o => o.y)), lum = lumOf(src, lot, U, Math.min(H0 - lot.y - 14 * U, 700 * U)), offers = k.offers.map(o => ({ ...o, lum: lum(o.y) })), hover = hovered(offers);
+      if (offers.length >= 3 && now.title === k.look.title && now.rows.every((r, i) => r === k.look.rows[i] || i === hover || i === k.hover)) return { offers, hover, name: k.name };
+    }
+    const out = await scanOffers(src, lot, U, H0), sig = out.name + out.offers.map(o => o.lot + ':' + o.price).join();
+    if (!out.offers.length || !out.name) known = null; else known = { n: known?.sig === sig ? known.n + 1 : 1, sig, x: lot.x, y: lot.y, U, name: out.name, hover: out.hover, offers: out.offers, look: rowsLook(src, lot, U, out.offers.map(o => o.y)) };
+    return out;
+  }
+  // Panneau des offres, à partir de la position de « Lot ».
+  async function scanOffers(src, lot, U, H0) {
+    turn.offers++; const k = zoom(U, turn.offers), cut = cutter(src, U, k), top = lot.y + 14 * U, h = Math.min(H0 - top, 700 * U), mid = l => (l.bbox.y0 + l.bbox.y1) / 2 / k, out = { offers: [] };
+    const title = readTitle(src, lot, U), [lots, pr] = await Promise.all([Reader.ocr(cut(lot.x + 4 * U, top, 46 * U, h, true), 6, '01 '), Reader.ocr(cut(lot.x + 100 * U, top, 134 * U, h, true, true), 6, '0123456789 ')]);
+    const lum = lumOf(src, lot, U, h);
     const hs = pr.lines.map(l => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b), hm = hs[hs.length >> 1] || 0;
     for (const l of pr.lines) {
       const y = mid(l), price = digits(l.text), m = lots.lines.find(o => Math.abs(mid(o) - y) < 12 * U), n = m && digits(m.text);
       if (!price || ![1, 10, 100, 1000].includes(n) || l.bbox.y1 - l.bbox.y0 < hm * 0.75) continue; // ligne coupée par le défilement
-      const i = Math.round(y) * 4; out.offers.push({ lot: n, price, unit: price / n, y: Math.round(y / U), lum: px[i] + px[i + 1] + px[i + 2] });
+      out.offers.push({ lot: n, price, unit: price / n, y: Math.round(y / U), lum: lum(y / U) });
     }
-    const s = out.offers.map(o => o.lum).sort((a, b) => a - b), med = s[s.length >> 1]; out.hover = out.offers.findIndex(o => o.lum > med + 45);
-    // Le nom est plus ou moins haut selon l'item : on garde la hauteur où on lit un item connu.
-    for (const dy of [118, 136, 127, 145, 154, 109, 100, 172]) { const t = await titleAt(src, U, lot.x + 24 * U, lot.y - dy * U), n = t.length > 2 && !/^niv/i.test(t) && findName(t); if (n) { out.name = n; break; } }
+    out.hover = hovered(out.offers);
+    out.name = await title;
     return out;
+  }
+  // Les stats sont lues à deux agrandissements en même temps. S'ils ne disent pas pareil, un troisième tranche.
+  async function readStats(src, x, top, h, U) {
+    const one = async t => {
+      const r = await Reader.ocr(cutter(src, U, zoom(U, t))(x + 38 * U, top, 300 * U, h), 6), stats = [], bad = []; let range = false;
+      for (const l of r.lines) {
+        const m = (Reader.CHASSE.test(l.text) ? '1 Arme de chasse' : l.text.trim()).match(/(-?\d+)\s*(?:[àa]\s*(-?\d+))?\s*(%?)\s*([^\d]{2,})/); if (!m) { if (/[A-Za-z]{4}/.test(l.text)) bad.push(l.text.trim()); continue; }
+        const key = Reader.matchStat(m[3] + m[4]); if (!key) { bad.push(l.text.trim()); continue; }
+        if (m[2]) range = true; if (!stats.some(s => s.key === key)) stats.push({ key, val: +m[1], min: +m[1], max: +(m[2] ?? m[1]) });
+      }
+      return { stats, bad, range, sig: stats.map(s => [s.key, s.min, s.max].join()).sort().join('|') };
+    };
+    const [a, b] = await Promise.all([one(0), one(1)]); if (a.sig === b.sig) return { ...(a.bad.length <= b.bad.length ? a : b), sure: true };
+    const c = await one(2); return { ...(c.sig === b.sig ? b : a), sure: c.sig === a.sig || c.sig === b.sig };
+  }
+  // Le mot « EFFETS » est toujours au même endroit à côté de la liste : on garde son image pour le retrouver sans lecture.
+  let mark = null; const MW = 112, MH = 16;
+  function strip(src, x, y, w, h, U) { const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = w; g.canvas.height = h; g.drawImage(src, x, y, w * U, h * U, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data, o = new Uint8Array(w * h); for (let i = 0; i < o.length; i++) o[i] = Math.max(d[i * 4], d[i * 4 + 1]) > 150 ? 1 : 0; return o; }
+  function learnTip(src, e, U) { const m = strip(src, e.x - 2 * U, e.y - 8 * U, MW, MH, U), n = m.reduce((a, b) => a + b, 0); if (n > 60) mark = { m, n, U, x: e.x }; }
+  async function fastTip(src, U, H0) {
+    if (!mark || mark.U !== U) return undefined; const x = mark.x, H = Math.floor(H0 / U), s = strip(src, x - 2 * U, 0, MW, H, U); let best = null;
+    for (let y = 0; y < H - MH; y++) { let diff = 0; for (let i = 0; i < mark.m.length && diff < mark.n * 0.35; i++) if (s[y * MW + i] !== mark.m[i]) diff++; if (diff < mark.n * 0.35 && (!best || diff < best.diff)) best = { y, diff }; }
+    if (!best) return null; const y = best.y + 8;
+    // Le titre suivant (POIDS, CONDITIONS…) commence aussi tout à gauche, là où les stats n'ont rien.
+    let end = y + 420, run = 0; for (let r = y + 14; r < Math.min(H, y + 420); r++) { let n = 0; for (let i = 2; i < 16; i++) n += s[r * MW + i]; run = n > 1 && n < 14 ? run + 1 : 0; if (run >= 7) { end = r - 7; break; } }
+    const top = (y + 16) * U, h = (end - 6) * U - top; if (h < 15 * U) return null; const r = await readStats(src, x, top, Math.min(h, H0 - top), U);
+    return r.stats.length ? { name: '', ...r } : null;
   }
   // Infobulle : titre « EFFETS » seul, fermée par le titre suivant (CONDITIONS, POIDS…).
   async function readTip(src, L, U) {
@@ -204,21 +252,19 @@ const Market = (() => {
       const end = L.filter(l => l.y > e.y + 10 * U && Math.abs(l.x - e.x) < 16 * U && /^[A-ZÀ-Ü' ]{5,}/.test(l.t)).sort((a, b) => a.y - b.y)[0];
       const lv = words.filter(w => /^niveau/.test(w.n) && w.y < e.y && w.x > e.x && w.x - e.x < 160 * U).sort((a, b) => b.y - a.y)[0]; if (!lv) continue;
       const top = e.y + 16 * U, h = (end ? end.y - 14 * U : e.y + 420 * U) - top; if (h < 15 * U) continue;
-      const r = await Reader.ocr(cutter(src, U)(e.x + 38 * U, top, 300 * U, h), 6), stats = [], bad = []; let range = false;
-      for (const l of r.lines) {
-        const m = (Reader.CHASSE.test(l.text) ? '1 Arme de chasse' : l.text.trim()).match(/(-?\d+)\s*(?:[àa]\s*(-?\d+))?\s*(%?)\s*([^\d]{2,})/); if (!m) { if (/[A-Za-z]{4}/.test(l.text)) bad.push(l.text.trim()); continue; }
-        const key = Reader.matchStat(m[3] + m[4]); if (!key) { bad.push(l.text.trim()); continue; }
-        if (m[2]) range = true; if (!stats.some(s => s.key === key)) stats.push({ key, val: +m[1], min: +m[1], max: +(m[2] ?? m[1]) });
-      }
+      const { stats, bad, range, sure } = await readStats(src, e.x, top, h, U);
       if (!stats.length) continue;
       let name = ''; for (const dy of [20, 38, 29, 11]) { const t = await titleAt(src, U, lv.x, lv.y - dy * U, 260), n = t.length > 2 && !/^niv/i.test(t) && findName(t); if (n) { name = n; break; } }
-      return { name, stats, range, bad };
+      learnTip(src, e, U); return { name, stats, range, bad, sure };
     }
     return null;
   }
-  // Lecture rapide pendant qu'on survole ou défile : le panneau connu et la zone d'à côté.
-  async function quick(src, at, W0, H0) {
-    const U = at.U, out = await readOffers(src, at, U, H0); if (!out.offers.length) return null; out.lotAt = at;
+  // Lecture rapide pendant qu'on survole ou défile : le panneau connu, et l'infobulle à sa place habituelle.
+  // chercher : retrouver l'infobulle dans toute la bande d'à côté, la première fois ou si elle a changé de place.
+  async function quick(src, at, W0, H0, chercher = true) {
+    const U = at.U, [out, fast] = await Promise.all([readOffers(src, at, U, H0), fastTip(src, U, H0)]); if (!out.offers.length) return null; out.lotAt = at;
+    if (fast) { out.tip = fast; return out; }
+    if (!chercher || out.hover < 0) return out;
     const z = 1.3 / U; for (const x of [at.x + 340 * U, at.x - 480 * U]) {
       const x0 = Math.max(0, x), w = Math.min(W0 - x0, 470 * U + (x - x0)); if (w < 200 * U) continue;
       const c = document.createElement('canvas'); c.width = Math.round(w); c.height = H0; c.getContext('2d').drawImage(src, x0, 0, w, H0, 0, 0, c.width, H0);
@@ -226,9 +272,18 @@ const Market = (() => {
     }
     return out;
   }
+  // Cours du marché, à partir de la position de « 24 heures » : médian, moyen, ventes, et période choisie (en jaune).
+  async function readSales(src, { x, y, U }) {
+    const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 210; g.canvas.height = 20; g.drawImage(src, x, y - 10 * U, 210 * U, 20 * U, 0, 0, 210, 20);
+    const d = g.getImageData(0, 0, 210, 20).data, yellow = (a, b) => { let n = 0; for (let j = 0; j < 20; j++) for (let i = a; i < b; i++) { const q = (j * 210 + i) * 4; if (d[q] > 170 && d[q + 1] > 170 && d[q + 2] < 120) n++; } return n; };
+    const c = [[1, yellow(0, 66)], [30, yellow(76, 133)], [360, yellow(144, 209)]].sort((a, b) => b[1] - a[1])[0]; if (c[1] <= 5) return null;
+    turn.sales++; const [r, salesName] = await Promise.all([Reader.ocr(cutter(src, U, zoom(U, turn.sales))(x + 505 * U, y - 13 * U, 575 * U, 26 * U, false, true), 7), titleAt(src, U, x + 116 * U, y - 126 * U, 500)]), t = r.text;
+    const med = t.match(/m.dian\D*([\d ]+)/i), avg = t.match(/moyen\D*([\d ]+)/i), sold = t.match(/([\d ]+)\s*art/i);
+    return { salesName, ...(med && sold ? { sales: { median: digits(med[1]), mean: digits(avg?.[1]), sold: digits(sold[1]), days: c[0] } } : {}) };
+  }
   async function read(src, W0, H0) {
     const z = Math.max(1, Math.min(2, 3200 / W0)), full = await Reader.ocr(Reader.screen(src, W0, H0, z), 11), U = H0 / 1440, out = {};
-    const L = wordsOf(full.lines, z), words = flatWords(L), cut = cutter(src, U), title = (x, y, w) => titleAt(src, U, x, y, w);
+    const L = wordsOf(full.lines, z), words = flatWords(L), cut = cutter(src, U);
     const nom = words.find(w => w.n === 'nom' && words.some(p => /^niveau/.test(p.n) && Math.abs(p.y - w.y) < 9 * U && p.x - w.x > 150 * U && p.x - w.x < 290 * U));
     if (nom) { out.listAt = { x: nom.x, y: nom.y, U, H: H0, W: W0 }; out.list = await readList(src, out.listAt); }
     const row = w => words.filter(p => Math.abs(p.y - w.y) < 9 * U), enc = words.find(w => w.n === 'nom' && row(w).some(p => /^categorie/.test(p.n) && p.x > w.x + 300 * U));
@@ -240,13 +295,7 @@ const Market = (() => {
     // Cours du marché : onglets « 24 heures / 30 jours / 360 jours »
     const tab = L.find(l => /24\s*heures?/i.test(l.t) && /360/.test(l.t)) || L.find(l => /^24\s*heures?/i.test(l.t));
     if (tab) {
-      const x = tab.words.find(w => /^24/.test(w.t))?.x ?? tab.x, y = tab.y, r = await Reader.ocr(cut(x + 505 * U, y - 13 * U, 575 * U, 26 * U, false, true), 7), t = r.text;
-      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); g.canvas.width = 210; g.canvas.height = 20; g.drawImage(src, x, y - 10 * U, 210 * U, 20 * U, 0, 0, 210, 20);
-      const d = g.getImageData(0, 0, 210, 20).data, yellow = (a, b) => { let n = 0; for (let j = 0; j < 20; j++) for (let i = a; i < b; i++) { const q = (j * 210 + i) * 4; if (d[q] > 170 && d[q + 1] > 170 && d[q + 2] < 120) n++; } return n; };
-      const c = [[1, yellow(0, 66)], [30, yellow(76, 133)], [360, yellow(144, 209)]].sort((a, b) => b[1] - a[1])[0];
-      const med = t.match(/m.dian\D*([\d ]+)/i), avg = t.match(/moyen\D*([\d ]+)/i), sold = t.match(/([\d ]+)\s*art/i);
-      if (med && sold && c[1] > 5) out.sales = { median: digits(med[1]), mean: digits(avg?.[1]), sold: digits(sold[1]), days: c[0] };
-      out.salesName = await title(x + 116 * U, y - 126 * U, 500);
+      const x = tab.words.find(w => /^24/.test(w.t))?.x ?? tab.x, y = tab.y; Object.assign(out, await readSales(src, { x, y, U }), { salesAt: { x, y, U, W: W0 } });
       // Jour survolé sur la courbe : date, prix, « N objets vendus »
       const o = words.find(w => /^objet/.test(w.n) && /^vendu/.test(w.next) && w.y > y), row = o && L.find(l => l.words.some(w => w.x === o.x) && Math.abs(l.y - o.y) < 6 * U);
       if (row) {
@@ -257,6 +306,6 @@ const Market = (() => {
     }
     return out;
   }
-  return { rankOffers, prune, estimate, suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
+  return { rankOffers, prune, estimate, suspects, groupName, findName, quick, mergeOffers, read, readList, readSales, findRune, assess, quality, same };
 })();
 if (typeof module !== "undefined") module.exports = Market;

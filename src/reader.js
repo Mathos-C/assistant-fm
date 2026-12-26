@@ -1,7 +1,10 @@
 // Lecture de la fenêtre « Forgemager » à partir d'une image de l'écran.
 // Ne fait que regarder des pixels : aucun contact avec le jeu.
 const Reader = (() => {
-  let worker = null;
+  // Plusieurs lecteurs en parallèle, et une mémoire : la même image de texte n'est jamais relue.
+  const pool = [], queue = [], memory = new Map(); let ready = null;
+  // Trois agrandissements en rotation : deux lectures identiques de suite viennent donc de deux images différentes.
+  const SCALES = [1, 1.2, 0.86]; let turn = 0;
   const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z%]/g, '').replace(/s(?=$)/, '');
   const CHASSE = /arme\s*de\s*chasse/i;
   const KEYS = Object.keys(STATS).map(k => [k, norm(k)]);
@@ -37,7 +40,10 @@ const Reader = (() => {
     g.imageSmoothingQuality = 'high';
     g.drawImage(src, x, y, w, h, 0, 0, c.width, c.height);
     const im = g.getImageData(0, 0, c.width, c.height), d = im.data, step = parLigne ? c.width * 4 : d.length;
-    for (let i = 0; i < d.length; i += 4) d[i] = sansJaune && d[i + 2] < 0.62 * Math.max(d[i], d[i + 1]) ? 0 : Math.max(d[i], d[i + 1]);
+    // La pièce jaune est effacée avec son contour : sur une ligne survolée, son bord se lisait comme un chiffre en plus.
+    let coin = null;
+    if (sansJaune) { coin = new Uint8Array(d.length / 4); const R = 5, w1 = c.width; for (let i = 0; i < coin.length; i++) { const m = Math.max(d[i * 4], d[i * 4 + 1]); if (m > 110 && d[i * 4 + 2] < 0.62 * m) { const cx = i % w1, cy = (i / w1) | 0; for (let y = Math.max(0, cy - R); y <= Math.min(c.height - 1, cy + R); y++) coin.fill(1, y * w1 + Math.max(0, cx - R), y * w1 + Math.min(w1, cx + R + 1)); } } }
+    for (let i = 0; i < d.length; i += 4) d[i] = coin && coin[i / 4] || sansJaune && d[i + 2] < 0.62 * Math.max(d[i], d[i + 1]) ? 0 : Math.max(d[i], d[i + 1]);
     for (let s = 0; s < d.length; s += step) {
       const hist = new Uint32Array(256), half = step / 8; let n = 0, med = 0;
       for (let i = s; i < s + step; i += 4) hist[d[i]]++;
@@ -63,14 +69,36 @@ const Reader = (() => {
     }
     g.putImageData(im, 0, 0); return c;
   }
-  async function ocr(canvas, psm, whitelist = '') {
-    await worker.setParameters({ tessedit_pageseg_mode: String(psm), tessedit_char_whitelist: whitelist });
-    const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
-    const lines = (data.blocks || []).flatMap(b => b.paragraphs).flatMap(p => p.lines);
-    return { text: data.text.trim(), lines };
+  function imprint(c) {
+    const d = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer); let h = 7, k = 11;
+    for (let i = 0; i < d.length; i++) if ((d[i] & 255) < 128) { h = Math.imul(h ^ i, 16777619); k = (Math.imul(k, 31) + i) | 0; }
+    return h + '.' + k;
+  }
+  function pump() {
+    while (queue.length) {
+      const w = pool.find(w => !w.job); if (!w) return; const j = queue.shift(); w.job = j;
+      (async () => {
+        if (w.set !== j.set) { await w.t.setParameters({ tessedit_pageseg_mode: String(j.psm), tessedit_char_whitelist: j.whitelist }); w.set = j.set; }
+        const { data } = await w.t.recognize(j.canvas, {}, { text: true, blocks: true });
+        return { text: data.text.trim(), lines: (data.blocks || []).flatMap(b => b.paragraphs).flatMap(p => p.lines) };
+      })().then(j.ok, j.ko).finally(() => { w.job = null; pump(); });
+    }
+  }
+  function ocr(canvas, psm, whitelist = '') {
+    const set = psm + '|' + whitelist, id = [set, canvas.width, canvas.height, imprint(canvas)].join('|'), old = memory.get(id);
+    if (old) { memory.delete(id); memory.set(id, old); return old; }
+    const p = new Promise((ok, ko) => { queue.push({ canvas, psm, whitelist, set, ok, ko }); }); memory.set(id, p); p.catch(() => memory.delete(id));
+    if (memory.size > 250) memory.delete(memory.keys().next().value);
+    pump(); return p;
   }
 
-  async function init(opts) { if (!worker) worker = await Tesseract.createWorker(opts.lang, 1, opts); }
+  // Le premier lecteur suffit pour commencer ; les autres arrivent ensuite, selon le processeur.
+  function init(opts) {
+    return ready ||= (async () => {
+      const add = async () => { pool.push({ t: await Tesseract.createWorker(opts.lang, 1, opts), job: null, set: '' }); pump(); }; await add();
+      const n = navigator.hardwareConcurrency || 4; (async () => { for (let i = 1; i < (n >= 6 ? 3 : n >= 4 ? 2 : 1); i++) await add(); })().catch(() => {});
+    })().catch(e => { ready = null; throw e; });
+  }
 
   // Trouve l'en-tête « Min  Max  Effets / Carac. » n'importe où sur l'écran.
   async function locate(src, W, H) {
@@ -104,12 +132,11 @@ const Reader = (() => {
   const num = s => { const m = (s || '').replace(/[oO]/g, '0').match(/-?\d+/); return m ? +m[0] : null; };
 
   async function read(src, a) {
-    const z = Math.max(2, Math.min(4, 3 / a.u)), r = regions(a);
+    const z = Math.max(2, Math.min(4, 3 / a.u)) * SCALES[turn++ % 3], r = regions(a);
     const cut = k => crop(src, ...r[k], z, k === 'eff' || k === 'min' || k === 'max');
     const head = await ocr(cut('head'), 7);
     if (!/m.n|max|effet/i.test(head.text)) return { ok: false, reason: 'fenêtre introuvable' };
-    const eff = await ocr(cut('eff'), 6), mn = await ocr(cut('min'), 6, '0123456789-'), mx = await ocr(cut('max'), 6, '0123456789-');
-    const rel = await ocr(cut('rel'), 7), name = await ocr(cut('name'), 6);
+    const [eff, mn, mx, rel, name] = await Promise.all([ocr(cut('eff'), 6), ocr(cut('min'), 6, '0123456789-'), ocr(cut('max'), 6, '0123456789-'), ocr(cut('rel'), 7), ocr(cut('name'), 6)]);
     const mid = l => (l.bbox.y0 + l.bbox.y1) / 2;
     const at = (col, y) => { const l = col.lines.find(l => Math.abs(mid(l) - y) < 11 * a.u * z); return l ? num(l.text) : null; };
     const lines = [], unknown = [];
@@ -138,5 +165,12 @@ const Reader = (() => {
     }
     return h;
   }
-  return { CHASSE, init, ocr, crop, screen, norm, dist, locate, read, print, matchStat };
+  // Une zone a-t-elle bougé depuis la dernière fois ? Comparaison en petit, donc presque gratuite.
+  const last = {};
+  function moved(src, key, x, y, w, h) {
+    const c = document.createElement('canvas'), k = 1 / 3; c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, x, y, w, h, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height).data, o = last[key]; last[key] = d; if (!o || o.length !== d.length) return true;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - o[i]) + Math.abs(d[i + 1] - o[i + 1]) > 24) return true; return false;
+  }
+  return { SCALES, moved, CHASSE, init, ocr, crop, screen, norm, dist, locate, read, print, matchStat };
 })();

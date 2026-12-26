@@ -1,5 +1,5 @@
 // ---------- Base de prix ----------
-const DAY = 864e5; let psrc = load('psrc', {}), pcand = {}, plast = [], listAt = null, pturn = 0, pseen = null;
+const DAY = 864e5; let psrc = load('psrc', {}), pcand = {}, pdoubt = {}, plast = [], listAt = null, pturn = 0, pseen = null;
 const ALL = Object.keys(STATS).flatMap(k => Engine.runesOf(k));
 const fresh = n => prices[n] > 0 && Date.now() - (pdates[n] || 0) < DAY;
 const toUpdate = () => runeList().filter(r => !fresh(r.name));
@@ -19,7 +19,7 @@ function absorbPrices(r) {
   if (n) seen.push([n, /^Rune /.test(n) ? Market.findRune(n) : null, Math.ceil(bestUnit(r.offers)), 'exact']);
   let ok = 0;
   for (const [name, rune, p, src] of seen) {
-    const id = name + src; if (pcand[id] === p && (rune ? setPrice(rune, p, src) : setRes(name, p, src))) { ok++; plast = [`${rune || name} ${fmt(p)}`, ...plast.filter(x => !x.startsWith((rune || name) + ' '))].slice(0, 5); } pcand[id] = p;
+    const id = name + src; if (pcand[id] === p && (rune ? setPrice(rune, p, src) : setRes(name, p, src))) { ok++; delete pdoubt[id]; plast = [`${rune || name} ${fmt(p)}`, ...plast.filter(x => !x.startsWith((rune || name) + ' '))].slice(0, 5); } if (pcand[id] && pcand[id] !== p) pdoubt[id] = { n: (pdoubt[id]?.n || 0) + 1, name: rune || name }; pcand[id] = p;
   }
   if (ok) { drawPrices(); redrawBanque(); } return ok;
 }
@@ -43,25 +43,35 @@ function drawBank() {
 }
 function openGate() { live = false; view('gate'); pricing = true; pseen = null; plast = []; $('gprices').innerHTML = rows(runeList()); drawPrices(); say('Mets à jour les prix des runes de cet item.'); }
 const eye = () => !video ? 'Partage d\'abord l\'écran du jeu dans l\'appli.' : pseen == null ? 'Je cherche l\'HDV runes sur ton écran…' : !pseen ? 'Je ne vois pas la liste de l\'HDV runes. Affiche-la en entier, et place cet overlay à côté, pas dessus.' : `${pseen} prix vus à l'écran. Fais défiler la liste lentement.`;
+// Prix dont les lectures ne tombent pas d'accord.
+const doubts = () => Object.values(pdoubt).filter(x => x.n >= 3).map(x => x.name).slice(0, 4);
 function priceCard() {
   const gate = flowView === 'gate' && !$('gate').hidden, list = gate ? toUpdate() : ALL.filter(r => !fresh(r.name));
-  return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix · ${esc(server)}</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? 'Lus : ' + esc(plast.join(', ')) : ''}</p></div>`;
+  return `<div class="adv ${list.length ? '' : 'done'}"><div class="eyebrow">Mise à jour des prix · ${esc(server)}</div><div class="big">${list.length ? `${list.length} à lire` : 'Tout est à jour'}</div><p>${list.length ? esc(eye()) : 'Tu peux revenir à l\'appli.'}</p>${list.length ? `<p class="mut">Il manque : ${esc(list.slice(0, 8).map(r => r.name).join(', '))}${list.length > 8 ? '…' : ''}</p>` : ''}<p class="mut">${plast.length ? '✓ Lus : ' + esc(plast.join(', ')) : ''}</p>${doubts().length ? `<p class="warn">Pas sûr pour ${esc(doubts().join(', '))} : reste dessus, ou saisis le prix à la main.</p>` : ''}</div>`;
 }
 document.addEventListener('change', e => { const n = e.target.dataset?.p; if (n) { setPrice(n, +e.target.value, 'main'); drawPrices(); } });
 $('pq').oninput = $('pold').onchange = () => drawBank();
 $('pscan').onclick = () => { if (!pricing && !video) return say('Partage d\'abord l\'écran du jeu.'); pricing = !pricing; pseen = null; plast = []; say(pricing ? 'Fais défiler l\'HDV runes lentement.' : 'Lecture des prix arrêtée.'); drawPrices(); };
 $('go').onclick = () => { pricing = false; startFm(); };
 $('gback').onclick = () => { pricing = false; showSetup(); };
+let runeAt = null, pmoved = 0;
 async function priceTick() {
   if (!pricing || busy || !video) return; busy = true;
   try {
-    const f = frame(); if (!f) return;
-    // Lecture rapide de la liste ; relecture complète de temps en temps pour voir une rune ouverte.
-    if (listAt && listAt.W === f.width && pturn++ % 5) { const list = await Market.readList(f, listAt); if (list.length) { if (pricing) absorbPrices({ list }); return; } }
-    const r = await Market.read(f, f.width, f.height); listAt = r.list?.length ? r.listAt : null; if (pricing) absorbPrices(r);
+    const f = frame(); if (!f) return; const now = Date.now(); if (listAt?.W !== f.width) listAt = null; if (runeAt?.W !== f.width) runeAt = null;
+    if (listAt || runeAt) {
+      const at = listAt || runeAt, U = at.U, x = Math.max(0, at.x - 480 * U), y = Math.max(0, at.y - 200 * U); if (Reader.moved(f, 'prix', x, y, Math.min(f.width - x, 1500 * U), f.height - y)) pmoved = now;
+      // En arrière-plan, de temps en temps : une rune ou une liste vient-elle de s'ouvrir ?
+      if (now - fullAt > 1500) fullRead(f, r => { if (!pricing) return; if (r.list?.length) listAt = r.listAt; if (r.offers?.length) runeAt = r.lotAt; }).catch(() => {});
+      if (now - pmoved > 1500) return;
+      const [list, o] = await Promise.all([listAt ? Market.readList(f, listAt) : [], runeAt ? Market.quick(f, runeAt, f.width, f.height, false) : null]); if (!list.length) listAt = null; if (!o?.name) runeAt = null;
+      if (list.length || o?.name) { if (pricing) absorbPrices({ list, offers: o?.offers, name: o?.name }); return; }
+    }
+    if (now - fullAt < 300) return;
+    await fullRead(f, r => { listAt = r.list?.length ? r.listAt : null; runeAt = r.offers?.length ? r.lotAt : null; pmoved = Date.now(); if (pricing) absorbPrices(r); });
   } catch (e) { say('Erreur de lecture : ' + e.message); } finally { busy = false; }
 }
-setInterval(priceTick, 200);
+beat(priceTick, 120);
 
 // ---------- Historique et tableau de bord ----------
 const gkey = g => GOALS[g] ? g : Object.keys(GOALS).find(k => String(g).includes(GOALS[k][0])) || 'revente';

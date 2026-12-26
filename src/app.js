@@ -26,10 +26,16 @@ let nbOn = false, nbTarget = ''; // relevé en cours dans le carnet, et item à 
 let video = null, anchor = null, live = false, pip = null, advice = null, lastPrint = '', cand = null, busy = false, missing = 0;
 const say = t => { $('status').textContent = t; };
 
+// Horloge dans un « worker » : quand l'onglet est caché, Chrome ralentit les minuteries normales, pas celles-ci.
+const beats = []; function beat(fn, ms) { beats.push({ fn, ms, t: 0 }); }
+const pulse = () => { const n = Date.now(); for (const b of beats) if (n - b.t >= b.ms) { b.t = n; b.fn(); } };
+// Le battement suivant n'est demandé qu'une fois le précédent traité : la page garde le temps d'afficher et de réagir.
+try { const w = new Worker(URL.createObjectURL(new Blob(['onmessage = () => setTimeout(() => postMessage(0), 50); postMessage(0)']))); w.onmessage = () => { try { pulse(); } finally { w.postMessage(0); } }; } catch { setInterval(pulse, 50); }
+
 // ---------- Capture ----------
 $('cap').onclick = async () => {
   try {
-    const st = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: 5 }, audio: false });
+    const st = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: 12 }, audio: false });
     video?.srcObject?.getTracks().forEach(t => t.stop());
     video = document.createElement('video'); video.muted = true; video.srcObject = st; await video.play();
     anchor = null; $('scan').disabled = true; say('Écran partagé. Chargement de la lecture…');
@@ -220,7 +226,7 @@ function apply(r) {
     lastPrint = ''; say(`Ligne ${lostRows.map(l => l.key).join(', ')} illisible, j'attends avant de compter. Si elle est vraiment à 0, corrige-la dans « Modifier les réglages ».`); setPause(`Ligne ${lostRows.map(l => l.key).join(', ')} illisible.`); return;
   }
   // Changement inexpliqué : on relit avant d'y croire.
-  if (!ev.rune && missing++ < 3) { lastPrint = ''; return; }
+  if (!ev.rune && missing++ < 5) { lastPrint = ''; return; }
   missing = 0;
   let n = 1, cost = ev.rune ? prices[ev.rune.name] || 0 : 0, note = ev.rune ? ev.rune.name : '';
   if (!ev.rune) {
@@ -250,7 +256,7 @@ async function tick() {
     say('Suivi en cours.'); const n0 = pauseN; apply(r); if (live && pauseN === n0) setPause('');
   } catch (e) { say('Erreur de lecture : ' + e.message); lastPrint = ''; } finally { busy = false; }
 }
-setInterval(tick, 500);
+beat(tick, 200);
 function act(e) {
   const a = e.target.closest?.('[data-act]')?.dataset.act; if (!a || !S) return;
   if (a === 'plus') { S.budget += advice.step || 0; refresh(); }
@@ -296,19 +302,27 @@ function absorb(r) {
   if (study && r.offers?.length && !Market.same(study.name, name)) study.away = 3;
   const s = study = getStudy(name);
   if (r.offers?.length) {
-    // Une offre compte dès qu'elle est lue deux fois de suite, ou survolée : pas de fausse ligne pendant le défilement.
+    // Une offre compte dès qu'elle est lue deux fois de suite, à deux agrandissements différents : pas de fausse ligne.
     const id = o => o.lot + ':' + o.price, known = new Set([...s.offers.map(id), ...(s.last || [])]), hov = r.offers[r.hover]; s.last = r.offers.map(id);
-    const cur = r.offers.filter(o => !s.hide?.[id(o)]).filter(o => known.has(id(o)) || o === hov || !s.offers.length && !s.first); s.first = true;
+    const cur = r.offers.filter(o => !s.hide?.[id(o)]).filter(o => known.has(id(o)));
     // Liste rouverte : elle repart du haut. Deux lectures identiques, puis on retire ce qui a été vendu.
     const top = s.away >= 3 ? 2 : s.top || 0, w0 = s.last.join(); if (s.away >= 3 && Date.now() - s.at > 6e5) s.offers = s.offers.filter(o => s.last.includes(id(o))); s.away = 0; s.at = Date.now();
     const m = Market.mergeOffers(s.offers, cur.map(({ lot, price, unit }) => ({ lot, price, unit }))); s.offers = m.list;
     if (w0 === s.win) s.offers = Market.prune(s.offers, r.offers, top > 0); s.top = w0 === s.win ? 0 : top - 1; s.win = w0; const t0 = Date.now(); m.at.forEach(o => o.t = t0);
-    if (hov && r.tip && !r.tip.range && (!r.tip.name || Market.same(r.tip.name, s.name)) && goodJet(r.tip, s.tpl) && cur.includes(hov)) m.at[cur.indexOf(hov)].jet = r.tip.stats.map(({ key, val }) => ({ key, val }));
+    // Un jet compte s'il est vu deux fois de suite sur la même ligne. En arrivant sur une ligne,
+    // l'infobulle affichée est peut-être encore celle d'avant : elle doit changer, ou rester là un moment.
+    const hid = hov ? r.hover + ':' + id(hov) : '', sig = hov && r.tip ? JSON.stringify(r.tip.stats) : '', twice = hid === s.hid && sig === s.hsig;
+    if (hid !== s.hid) { s.hid = hid; s.ht = Date.now(); s.old = sig || null; } if (sig !== s.old) s.old = null; s.hsig = sig; let read = null;
+    if (hov && r.tip && twice && r.tip.sure !== false && (s.old == null || Date.now() - s.ht > 350) && !r.tip.range && (!r.tip.name || Market.same(r.tip.name, s.name)) && goodJet(r.tip, s.tpl) && cur.includes(hov)) { read = m.at[cur.indexOf(hov)]; read.jet = r.tip.stats.map(({ key, val }) => ({ key, val })); }
+    setGlance(!hov ? null : read ? { ok: true, t: `Lu : ${fmt(read.price)}${s.tpl ? `, ${Math.round(Market.quality(read.jet, s.tpl).q * 100)} % du jet` : ''}. Tu peux passer à la suivante.` } : Date.now() - s.ht > 1200 ? { t: 'Pas sûr : reste dessus, et vérifie que rien ne cache l\'infobulle.' } : { wait: true, t: 'Lecture…' });
   }
   if (r.tip?.range && !r.tip.bad.length && Market.same(r.tip.name, s.name) && !itemIndex[flatN(s.name)]) s.tpl = r.tip.stats.map(({ key, min, max }) => ({ key, min, max }));
   if (r.sales && (!r.salesName || Market.same(r.salesName, s.name))) { s.sales = r.sales; if (r.day) s.days[r.day.date] = r.day; }
   return true;
 }
+// État de la lecture, affiché en direct dans l'overlay.
+let glance = null; function setGlance(g) { if (g?.t === glance?.t) return; glance = g; drawStudy(); }
+const glanceHtml = () => glance ? `<p class="glance ${glance.ok ? 'ok' : glance.wait ? '' : 'no'}">${glance.ok ? '✓ ' : ''}${esc(glance.t)}</p>` : '';
 const assessStudy = () => Market.assess({ ...(study || {}), prices, rules: regles });
 const signedK = n => (n >= 0 ? '+' : '−') + fmt(Math.abs(n));
 const bestLine = a => a.rank?.best ? `<p><b>Achète celle à ${fmt(a.rank.best.unit)}</b> (${Math.round(a.rank.best.q * 100)} % du jet parfait) : bénéfice estimé <b>${signedK(a.rank.best.gain)}</b>.</p>` : a.strat ? `<p><b>Pars de celle à ${fmt(a.buy)}</b>.</p>` : '';
@@ -323,7 +337,7 @@ function studyCard() {
   const a = assessStudy();
   const n = study ? study.offers.filter(o => o.jet).length : 0;
   if (a.title !== vtitle) { vtitle = a.title; vAt = Date.now(); }
-  return `<div class="adv ${a.level} ${Date.now() - vAt < 600 ? 'pop' : ''}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
+  return `<div class="adv ${a.level} ${Date.now() - vAt < 600 ? 'pop' : ''}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${glanceHtml()}${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
   <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>Médian vendu</span><b>${k0(study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
   ${a.target ? `<div class="foot"><div><span>${a.strat ? 'Affiché dès' : 'Beau jet dès'}</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}${bestLine(a)}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${nbOn && !$('notebook').hidden ? nbLine() : ''}${video ? '' : '<p class="warn">Partage d\'abord l\'écran du jeu.</p>'}</div>`;
 }
@@ -354,12 +368,29 @@ function drawStudy() {
   const days = Object.values(study?.days || {}).sort((a, b) => a.date.slice(3).localeCompare(b.date.slice(3)) || a.date.localeCompare(b.date)); $('mdaysc').hidden = !days.length;
   $('mdays').innerHTML = days.map(d => `<tr><td>${esc(d.date)}</td><td>${fmt(d.price)}</td><td>${fmt(d.sold)}</td></tr>`).join('');
 }
-let lotAt = null, sturn = 0;
+let lotAt = null, salesAt = null, salesSeen = '', movedAt = 0, fullAt = 0, fullBusy = false;
+// Lecture complète de l'écran, sans bloquer la lecture rapide : elle trouve ce qui vient de s'ouvrir.
+async function fullRead(f, then) { if (fullBusy) return; fullBusy = true; try { const r = await Market.read(f, f.width, f.height); fullAt = Date.now(); then(r); } finally { fullBusy = false; } }
+function takeStudy(r) {
+  if (r.salesAt) salesAt = r.salesAt;
+  if (r.sales) { const g = JSON.stringify([r.sales, r.salesName]); if (g !== salesSeen) { salesSeen = g; delete r.sales; } } // deux lectures identiques exigées
+  if (studying && absorb(r)) { noteStudy(); drawStudy(); }
+}
 async function studyTick() {
   if (!studying || pricing || busy || !video) return; busy = true;
-  try { const f = frame(); if (!f) return; let r = null; // Lecture rapide des offres, avec une lecture complète de temps en temps (cours du marché, autre item).
-    if (lotAt && lotAt.W === f.width && sturn++ % 4) r = await Market.quick(f, lotAt, f.width, f.height);
-    if (!r || !r.name) { r = await Market.read(f, f.width, f.height); lotAt = r.offers?.length ? r.lotAt : null; if (study && !r.offers?.length) study.away = (study.away || 0) + 1; } if (studying && absorb(r)) { noteStudy(); drawStudy(); } }
-  catch (e) { say('Erreur de lecture : ' + e.message); } finally { busy = false; }
+  try {
+    const f = frame(); if (!f) return; const now = Date.now(); let r = null;
+    if (lotAt && lotAt.W === f.width) {
+      const U = lotAt.U, x = Math.max(0, lotAt.x - 480 * U), y = Math.max(0, lotAt.y - 200 * U);
+      if (Reader.moved(f, 'hdv', x, y, Math.min(f.width - x, 1300 * U), Math.min(f.height - y, 950 * U))) movedAt = now;
+      if (now - movedAt < 1500) { r = await Market.quick(f, lotAt, f.width, f.height); if (!r || !r.name && !study?.forced && !r.offers.some(o => study?.offers.some(x => x.price === o.price && x.lot === o.lot))) lotAt = r = null; }
+      if (r && salesAt && salesAt.W === f.width) { const c = await Market.readSales(f, salesAt); if (c) Object.assign(r, c); }
+      // Rien de survolé : on cherche ailleurs sur l'écran (cours du marché, autre fenêtre).
+      if (lotAt && (!r || r.hover < 0 || now - (study?.ht || 0) > 1500) && now - fullAt > (study?.sales ? 4000 : 1000)) fullRead(f, r => { delete r.offers; delete r.name; delete r.tip; if (r.sales || r.day) takeStudy(r); }).catch(() => {});
+      if (r) { takeStudy(r); return; } if (lotAt) return;
+    }
+    if (now - fullAt < 300) return;
+    await fullRead(f, r => { lotAt = r.offers?.length ? r.lotAt : null; movedAt = Date.now(); if (study && !r.offers?.length) { study.away = (study.away || 0) + 1; glance = null; } takeStudy(r); });
+  } catch (e) { say('Erreur de lecture : ' + e.message); } finally { busy = false; }
 }
-setInterval(studyTick, 300);
+beat(studyTick, 100);
