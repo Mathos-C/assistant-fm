@@ -125,7 +125,7 @@ $('setup').addEventListener('change', e => {
 });
 $('start').onclick = () => { S.notes = []; $('serr').textContent = ''; if (toUpdate().length) openGate(); else { startFm(); say('Prix des runes à jour. Pose la rune conseillée, l\'appli lit le résultat.'); } };
 function startFm() {
-  view('live'); live = S.started = true; lastPrint = ''; cand = null;
+  view('live'); live = S.started = true; foresee(); lastPrint = ''; cand = null;
   refresh(); say('Suivi en cours : pose la rune conseillée, l\'appli lit le résultat.');
 }
 $('edit').onclick = () => { live = false; showSetup(); };
@@ -195,7 +195,7 @@ function cardHtml() {
     const btn = a.kind === 'budget' ? `<div class="row"><button data-act="plus">Continuer : +${fmt(a.step)} kamas</button><button data-act="libre">Continuer sans limite</button><button data-act="fin">Terminer l'item</button></div>` : '';
     return `<div class="adv ${a.kind}"><div class="big">${esc(a.title)}</div>${moneyHtml()}<p>${esc(a.why)}</p>${btn}${switchHtml()}${w}${foot}</div>`;
   }
-  const h = stats[a.odds.level], perso = h && h.n >= 20 ? `<span class="mut">Chez toi : ${Math.round(h.ok / h.n * 100)} % sur ${h.n} essais</span>` : '';
+  const L = Plan.learn(stats, tries), h = a.odds.txt === 'faible (exo)' || a.odds.level === 'loterie' ? L.exo[Plan.exoKind(a.rune.w)] : L.nat[a.odds.level], perso = h && h.n >= 20 ? `<span class="mut">Chez toi : ${Math.round(h.ok / h.n * 100)} % sur ${h.n} essais</span>` : '';
   return `<div class="adv rune ${ask && !pause ? 'asking' : ''}">${stone()}${askHtml()}<div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div>${moneyHtml()}<p class="why">${esc(a.why)}</p>${ask ? '' : `<p class="mut risk">${esc(a.risk)}</p>`}${switchHtml()}${w}${foot}</div>`;
 }
 const TYPES = { SC: ['Critique', 'ok'], SN: ['Passée', 'mid'], EC: ['Échec', 'bad'], 'EC?': ['Échec', 'bad'], '?': ['Plusieurs', ''] };
@@ -232,8 +232,11 @@ function apply(r) {
   let n = 1, cost = ev.rune ? prices[ev.rune.name] || 0 : 0, note = ev.rune ? ev.rune.name : '';
   if (!ev.rune) {
     n = Engine.countRunes(ev, exp);
-    if (n >= 1) { cost = n * (prices[exp.name] || 0); note = `≈ ${n} × ${exp.name}`; } else note = 'rune inconnue, dépense à corriger';
-  } else if (exp && ev.rune.name === exp.name) {
+    if (n >= 1) { cost = n * (prices[exp.name] || 0); note = `≈ ${n} × ${exp.name}`; } else { note = 'rune inconnue, dépense à corriger'; S.off = true; }
+  } else if (exp && ev.rune.name !== exp.name) { // il pose autre chose que prévu : ses prochains échecs seraient notés sur la mauvaise rune
+    S.off = true; say(`Tu as posé ${ev.rune.name}. Si tu suis ton instinct, choisis ta rune sous le conseil : la dépense restera juste.`);
+  } else if (exp && S.off && !S.other) { if (ev.type !== 'EC') S.off = false; // de nouveau sur le conseil : on recommence à apprendre à la rune suivante
+  } else if (exp) {
     const l = S.lines.find(l => l.key === exp.key) || { key: exp.key, val: 0, max: 0 }, lvl = Engine.odds(S.lines, l, exp, S.level).level;
     const s = stats[lvl] ||= { ok: 0, n: 0 }; s.n++; if (ev.type !== 'EC') s.ok++; save('stats', stats);
     tries.push({ d: Date.now(), item: S.name, niveau: S.level, lignes: S.lines.filter(x => x.max > 0).length, rune: exp.name, poids: exp.w, val: l.val, min: l.min, max: l.max, poidsItem: Math.round(Engine.weightOf(S.lines) * 10) / 10, poidsMax: Engine.weightOf(S.lines.map(x => ({ ...x, val: x.max }))), reliquat: S.reliquat, res: ev.type, conseil: !S.other });

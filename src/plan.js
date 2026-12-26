@@ -3,16 +3,28 @@
 if (typeof module !== 'undefined') { globalThis.Engine ||= require('./engine.js'); }
 const Plan = (() => {
   const W = k => STATS[k].w, HEAVY = 30;
-  // Part de runes qui passent, par niveau de chance annoncé. 25 essais fictifs : tes vrais essais prennent vite le dessus.
-  const PRIOR = { bonne: 0.88, moyenne: 0.7, faible: 0.44 }, PSEUDO = 25;
-  function ratesOf(stats = {}) { return Object.fromEntries(Object.entries(PRIOR).map(([k, p]) => { const s = stats[k] || { ok: 0, n: 0 }; return [k, (s.ok + p * PSEUDO) / (s.n + PSEUDO)]; })); }
-  const seen = (stats = {}) => Object.keys(PRIOR).reduce((n, k) => n + (stats[k]?.n || 0), 0);
-  const exoRate = w => w >= 50 ? 0.01 : w >= 10 ? 0.04 : 0.12;
+  // Part de runes qui passent, par niveau de chance annoncé, puis part de critiques parmi celles qui passent.
+  // Chaque estimation compte comme quelques essais fictifs : tes vrais essais prennent peu à peu le dessus.
+  const PRIOR = { bonne: 0.88, moyenne: 0.7, faible: 0.44 }, PSEUDO = 25, CRIT = 0.62;
+  const EXO = { petit: [0.12, 25, w => w < 10], moyen: [0.04, 50, w => w >= 10 && w < 50], gros: [0.01, 200, w => w >= 50] };
+  const mix = (p, k, s) => (s.ok + p * k) / (s.n + k), exoKind = w => Object.keys(EXO).find(k => EXO[k][2](w));
+  // stats : réussites par niveau. tries : détail de chaque rune. Les exos (max à 0) sont comptés à part.
+  function learn(stats = {}, tries = []) {
+    const nat = Object.fromEntries(Object.keys(PRIOR).map(k => [k, { ok: stats[k]?.ok || 0, n: stats[k]?.n || 0 }])), exo = Object.fromEntries(Object.keys(EXO).map(k => [k, { ok: 0, n: 0 }])), crit = { ok: 0, n: 0 };
+    for (const t of tries) { const ok = t.res !== 'EC'; if ((t.max || 0) <= 0) { const e = exo[exoKind(t.poids)]; e.n++; if (ok) e.ok++; if (t.poids < 50 && nat.faible.n > 0) { nat.faible.n--; if (ok && nat.faible.ok > 0) nat.faible.ok--; } } else if (ok) { crit.n++; if (t.res === 'SC') crit.ok++; } }
+    return { nat, exo, crit, rates: { ...Object.fromEntries(Object.entries(PRIOR).map(([k, p]) => [k, mix(p, PSEUDO, nat[k])])), crit: mix(CRIT, PSEUDO, crit), exo: Object.fromEntries(Object.entries(EXO).map(([k, [p, n]]) => [k, mix(p, n, exo[k])])) }, n: [...Object.values(nat), ...Object.values(exo)].reduce((a, s) => a + s.n, 0) };
+  }
+  // Prix conseillé contre prix vraiment obtenu, et runes prévues contre runes dépensées. h = historique.
+  const median = a => { const s = [...a].sort((x, y) => x - y), i = s.length >> 1; return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
+  function habits(hist) {
+    const sale = hist.filter(h => h.status === 'vendu' && h.sold > 0 && h.est > 0).map(h => h.sold / h.est), cost = hist.filter(h => h.done && h.prev?.c > 0 && h.spent > 0).map(h => h.spent / h.prev.c);
+    const s = sale.length ? median(sale) : null; return { sale: s, nSale: sale.length, cost: cost.length ? median(cost) : null, nCost: cost.length, factor: s == null ? 1 : Math.max(0.5, Math.min(1.3, (s * sale.length + 3) / (sale.length + 3))) };
+  }
 
   // Une rune posée : critique (rien ne tombe), passée (le poids se paie ailleurs) ou échec.
   function cast(s, l, rune, rates, R) {
-    const p = (l.max || 0) <= 0 ? exoRate(rune.w) : rates[Engine.odds(s.lines, l, rune, s.level).level] ?? 0.44, x = R();
-    if (x < p) l.val += rune.amt; if (x < p * 0.62) return;
+    const p = (l.max || 0) <= 0 ? rates.exo[exoKind(rune.w)] : rates[Engine.odds(s.lines, l, rune, s.level).level] ?? 0.44, x = R();
+    if (x < p) l.val += rune.amt; if (x < p * rates.crit) return;
     let d = rune.w - s.reliquat; if (d <= 1e-6) { s.reliquat = -d; return; }
     while (d > 1e-6) {
       let c = s.lines.filter(y => y !== l && y.val > Math.max(0, y.max || 0)); if (!c.length) c = s.lines.filter(y => y !== l && y.val > 0); if (!c.length) break;
@@ -37,8 +49,8 @@ const Plan = (() => {
   const rng = () => { let x = 20011; return () => (x = x * 48271 % 2147483647) / 2147483647; };
   // Simulation par petits morceaux : la page et la lecture de l'écran gardent la main.
   // value(lignes, réussi) → prix de vente estimé, ou null s'il est inconnu.
-  function runner(s, { prices = {}, stats = {}, value = () => null, cap = Infinity, runes = 400 } = {}) {
-    const R = rng(), o = { rates: ratesOf(stats), price: pricer(prices), cap, runes }, out = [];
+  function runner(s, { prices = {}, stats = {}, tries = [], rates = learn(stats, tries).rates, value = () => null, cap = Infinity, runes = 400 } = {}) {
+    const R = rng(), o = { rates, price: pricer(prices), cap, runes }, out = [];
     return { step() { const r = once(s, o, R); r.value = value(r.lines, r.ok); out.push(r); }, n: () => out.length, result() {
       const N = out.length, c = out.map(r => r.cost).sort((a, b) => a - b), mean = f => out.reduce((t, r) => t + f(r), 0) / N, known = out.every(r => r.value != null);
       return { n: N, ok: mean(r => r.ok ? 1 : 0), cost: c[N >> 1], mean: mean(r => r.cost), high: c[Math.floor(N * 0.8)], runes: mean(r => r.n), net: known ? mean(r => r.value * Engine.TAX - r.cost) : null, missing: o.price.missing(), noPrice: o.price.none };
@@ -82,6 +94,6 @@ const Plan = (() => {
     }
     return out;
   }
-  return { PRIOR, ratesOf, seen, runner, simulate, ready, holdOf, pending, choice, candidates };
+  return { PRIOR, EXO, CRIT, exoKind, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
 })();
 if (typeof module !== 'undefined') module.exports = Plan;

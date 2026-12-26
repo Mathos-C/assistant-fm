@@ -1,16 +1,17 @@
 // ---------- Compagnon de FM : plans au départ, question quand l'item est presque prêt, conseil d'argent à chaque rune ----------
 const about = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 1); return fmt(Math.round(n / p) * p); }; // deux chiffres suffisent pour une estimation
 const chance10 = p => p >= 0.95 ? 'très probable' : p >= 0.05 ? `environ ${Math.max(1, Math.round(p * 10))} fois sur 10` : 'très rare';
-const trust = () => { const n = Plan.seen(stats); return n >= 100 ? `Basé sur tes ${fmt(n)} runes.` : n ? `Basé sur tes ${n} runes et sur des estimations : plus tu forgemages, plus c'est juste.` : 'Les chances sont des estimations. Tes propres runes les corrigeront peu à peu.'; };
+const trust = () => { const n = Plan.learn(stats, tries).n; return n >= 100 ? `Basé sur tes ${fmt(n)} runes.` : n ? `Basé sur tes ${n} runes et sur des estimations : plus tu forgemages, plus c'est juste.` : 'Les chances sont des estimations. Tes propres runes les corrigeront peu à peu.'; };
 // Prix de vente estimé d'un jet, d'après les offres relevées. Même jet, même réponse : gardé en mémoire.
 function valuer(name) {
   const memo = new Map(), n = canon(name || ''); if (!marche[n]) return () => null;
-  return lines => { const L = lines.filter(l => l.val), k = L.map(l => l.key + l.val).join(); if (!memo.has(k)) memo.set(k, estimate(n, L.map(l => ({ ...l }))).quick || null); return memo.get(k); };
+  const f = Plan.habits(hist).factor; // tes ventes passées : souvent un peu sous le prix conseillé, ou au-dessus
+  return lines => { const L = lines.filter(l => l.val), k = L.map(l => l.key + l.val).join(); if (!memo.has(k)) memo.set(k, Math.round((estimate(n, L.map(l => ({ ...l }))).quick || 0) * f) || null); return memo.get(k); };
 }
 // Simulation en arrière-plan, par tranches de 8 ms, pour ne pas gêner la lecture de l'écran.
 const thinking = {};
 function think(key, jobs, done, ms = 260) {
-  const me = thinking[key] = {}; let i = 0, spent = 0; const R = jobs.map(j => Plan.runner(j.s, { prices, stats, ...j.opt }));
+  const me = thinking[key] = {}; let i = 0, spent = 0; const { rates } = Plan.learn(stats, tries), R = jobs.map(j => Plan.runner(j.s, { prices, rates, ...j.opt }));
   const slice = () => { if (thinking[key] !== me) return; const t = performance.now(); while (performance.now() - t < 8) R[i++ % R.length].step(); spent += performance.now() - t; if ((spent < ms || i < R.length * 12) && i < R.length * 80) setTimeout(slice, 4); else done(R.map(r => r.result())); };
   setTimeout(slice, 0);
 }
@@ -40,7 +41,7 @@ function drawPlans() {
     ${r ? `<div class="foot"><div><span>Runes</span><b>${r.noPrice ? '—' : `${about(r.cost)} à ${about(Math.max(r.high, r.cost))}`}</b></div><div><span>Réussite</span><b>${chance10(r.ok)}</b></div><div><span>Bénéfice estimé</span><b class="${p.gain == null ? '' : p.gain >= 0 ? 'pos' : 'neg'}">${p.gain == null ? '—' : (p.gain >= 0 ? '+' : '−') + about(Math.abs(p.gain))}</b></div></div>` : '<p class="mut">Calcul en cours…</p>'}
     <button data-plan="${esc(p.id)}" ${best ? 'class="main"' : ''} ${S.plan === p.id ? 'aria-pressed="true"' : ''}>${S.plan === p.id ? '✓ Plan choisi' : 'Choisir ce plan'}</button></div>`; }).join('');
   const miss = done && plans.some(p => p.r.missing), no = done && !plans.known, lose = done && plans.known && plans.every(p => p.gain <= 0);
-  $('planinfo').innerHTML = `${lose ? '<p class="warn">Aucun plan ne semble rentable à ces prix. Revends l\'item tel quel, ou choisis-en un autre.</p>' : ''}${no ? '<p class="warn">Prix de vente inconnu : étudie cet item dans l\'HDV pour comparer les bénéfices.</p>' : ''}${miss ? '<p class="warn">Il manque des prix de runes : le coût est approché.</p>' : ''}${done && plans.known && !S.cost ? '<p class="warn">Note le prix d\'achat plus bas : sans lui, le bénéfice est trop beau.</p>' : ''}<p class="mut">${trust()} Tu peux tout modifier ensuite.</p>`;
+  $('planinfo').innerHTML = `${lose ? '<p class="warn">Aucun plan ne semble rentable à ces prix. Revends l\'item tel quel, ou choisis-en un autre.</p>' : ''}${no ? '<p class="warn">Prix de vente inconnu : étudie cet item dans l\'HDV pour comparer les bénéfices.</p>' : ''}${miss ? '<p class="warn">Il manque des prix de runes : le coût est approché.</p>' : ''}${done && plans.known && !S.cost ? '<p class="warn">Note le prix d\'achat plus bas : sans lui, le bénéfice est trop beau.</p>' : ''}${costHint()}<p class="mut">${trust()} Tu peux tout modifier ensuite.</p>`;
 }
 $('plans').addEventListener('click', e => {
   const p = plans.find(p => p.id === e.target.dataset.plan); if (!p) return;

@@ -76,11 +76,11 @@ beat(priceTick, 120);
 // ---------- Historique et tableau de bord ----------
 const gkey = g => GOALS[g] ? g : Object.keys(GOALS).find(k => String(g).includes(GOALS[k][0])) || 'revente';
 const num = v => Number.isFinite(+v) ? +v : 0;
-const clean = h => ({ id: String(h.id || Math.random().toString(36).slice(2)), name: String(h.name || 'Item'), srv: SERVERS.includes(h.srv) ? h.srv : 'Dakal', goal: gkey(h.goal), cost: num(h.cost), spent: num(h.spent), sold: num(h.sold), status: ['vente', 'vendu', 'garde'].includes(h.status) ? h.status : h.sold ? 'vendu' : 'vente', date: num(h.date), soldAt: num(h.soldAt || (h.sold ? h.date : 0)), count: h.count && typeof h.count === 'object' ? h.count : {}, jet: Array.isArray(h.jet) ? h.jet.filter(l => l && STATS[l.key]).map(l => ({ key: l.key, val: num(l.val), min: num(l.min), max: num(l.max) })) : [] });
+const clean = h => ({ id: String(h.id || Math.random().toString(36).slice(2)), name: String(h.name || 'Item'), srv: SERVERS.includes(h.srv) ? h.srv : 'Dakal', goal: gkey(h.goal), cost: num(h.cost), spent: num(h.spent), sold: num(h.sold), status: ['vente', 'vendu', 'garde'].includes(h.status) ? h.status : h.sold ? 'vendu' : 'vente', date: num(h.date), soldAt: num(h.soldAt || (h.sold ? h.date : 0)), count: h.count && typeof h.count === 'object' ? h.count : {}, est: num(h.est), done: !!h.done, prev: h.prev && num(h.prev.c) > 0 ? { c: num(h.prev.c), h: num(h.prev.h), ok: num(h.prev.ok) } : null, jet: Array.isArray(h.jet) ? h.jet.filter(l => l && STATS[l.key]).map(l => ({ key: l.key, val: num(l.val), min: num(l.min), max: num(l.max) })) : [] });
 hist = hist.map(clean); save('hist', hist);
 const inv = h => h.cost + h.spent, sold = h => h.status === 'vendu' && h.sold > 0, gain = h => h.sold * TAX - inv(h);
 function record() {
-  const h = clean({ srv: server, name: S.name, goal: S.goal, cost: S.cost, spent: S.spent, date: Date.now(), count: S.count, jet: S.lines });
+  const h = clean({ srv: server, name: S.name, goal: S.goal, cost: S.cost, spent: S.spent, date: Date.now(), count: S.count, jet: S.lines, prev: S.prev, done: advice?.kind === 'done' || !!advice?.bonus, est: estimate(S.name, S.lines).quick || 0 });
   hist.unshift(h); save('hist', hist); live = false; S = null; advice = null; setPause(''); try { localStorage.removeItem('fm.encours'); } catch { /* stockage indisponible */ } return h;
 }
 var last = null; // item du dernier bilan
@@ -118,7 +118,7 @@ function drawDash() {
   $('hrows').innerHTML = hist.map((h, i) => !H.includes(h) ? '' : `<tr><td class="mut">${h.date ? new Date(h.date).toLocaleDateString('fr-FR') : '—'}</td><td>${esc(h.name)}${h.status === 'vente' && h.srv === server && h.jet.length ? (e => e.quick ? `<br><span class="mut">conseillé : ${fmt(e.quick)}${e.slow > e.quick ? ` à ${fmt(e.slow)}` : ''}</span>` : '')(estimate(h.name, h.jet)) : ''}${allSrv ? `<br><span class="mut">${esc(h.srv)}</span>` : ''}</td><td>${GOALS[h.goal][0]}</td>${['cost', 'spent'].map(f => `<td><input type="number" min="0" aria-label="${f === 'cost' ? 'Achat' : 'Runes'}" data-h="${i}" data-hf="${f}" value="${h[f] || ''}"></td>`).join('')}<td><select aria-label="Statut" data-h="${i}" data-hf="status">${[['vente', 'En vente'], ['vendu', 'Vendu'], ['garde', 'Gardé']].map(([a, t]) => `<option value="${a}" ${h.status === a ? 'selected' : ''}>${t}</option>`).join('')}</select></td><td><input type="number" min="0" aria-label="Prix de vente" data-h="${i}" data-hf="sold" value="${h.sold || ''}"></td><td class="${sold(h) ? gain(h) >= 0 ? 'pos' : 'neg' : ''}">${sold(h) ? signed(gain(h)) : '—'}</td><td><button class="link" data-del="${i}">Supprimer</button></td></tr>`).join('') || '<tr><td colspan="9" class="mut">Tes items apparaîtront ici à la fin de chaque FM.</td></tr>';
   $('idate').textContent = `${fmt(ITEMS.length)} items, vérifiés le ${ITEMS_DATE}`;
   drawTips();
-  $('ntries').textContent = fmt(tries.length);
+  $('ntries').textContent = fmt(tries.length); drawLearned();
 }
 $('hrows').addEventListener('change', e => { const d = e.target.dataset, h = hist[d.h]; if (!h) return; const o = { [d.hf]: d.hf === 'status' ? e.target.value : num(e.target.value) }; if (d.hf === 'sold' && o.sold) o.status = 'vendu'; upd(h, o); drawDash(); });
 $('hrows').addEventListener('click', e => { const i = e.target.dataset.del; if (i != null && confirm(`Supprimer « ${hist[i].name} » de l'historique ?`)) { hist.splice(i, 1); save('hist', hist); drawDash(); } });
