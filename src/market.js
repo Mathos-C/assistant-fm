@@ -58,6 +58,17 @@ const Market = (() => {
     }
     return a;
   }
+  // Prix conseillé : comparé aux offres de même version (jet normal, over, exo…), un acheteur prend la moins chère à jet au moins égal.
+  function estimate({ jet, tpl, offers, median = 0 }) {
+    const rate = j => { const r = quality(j, tpl); return { ...r, group: groupName(r.kinds) || '', s: r.q + r.kinds.reduce((x, k) => x + (k.val - k.max) * W(k.key), 0) / 10 }; };
+    const me = rate(jet), all = offers.filter(o => o.lot === 1 && o.jet).map(o => ({ ...o, ...rate(o.jet) })), same = all.filter(o => o.group === me.group).sort((a, b) => a.unit - b.unit);
+    const label = me.group || (me.q >= 0.85 ? 'Beau jet' : 'Jet normal'), base = { q: me.q, kinds: me.kinds, group: label, n: same.length, trust: same.length >= 6 ? 'Bonne' : same.length >= 3 ? 'Moyenne' : 'Faible' };
+    const near = [...same].sort((a, b) => Math.abs(a.s - me.s) - Math.abs(b.s - me.s) || a.unit - b.unit).slice(0, 4), better = same.filter(o => o.s >= me.s - (me.kinds.length ? 0.15 : 0.05)), f = n => Math.round(n).toLocaleString('fr-FR');
+    if (better.length) { const q = better[0].unit - 1, s = better[Math.min(2, better.length - 1)].unit - 1; return { ...base, near, quick: q, slow: s, why: `La moins chère au moins aussi bonne que la tienne est à ${f(better[0].unit)} : mets-la juste en dessous pour passer devant.${s > q ? ` Si celles-là partent, tu peux viser ${f(s)}.` : ''}` }; }
+    if (same.length) { const top = near.slice(0, 3).map(o => o.unit).sort((a, b) => a - b), q = top[top.length >> 1]; return { ...base, near, quick: q, slow: Math.round(q * 1.2), why: 'Aucune offre relevée n\'est aussi bonne : tu peux demander au moins le prix des plus proches, un peu plus si tu n\'es pas pressé.' }; }
+    const nice = all.filter(o => !o.group && o.q >= 0.7).sort((a, b) => a.unit - b.unit); if (!nice.length) return { ...base, near: [] };
+    return { ...base, trust: 'Faible', near: nice.slice(0, 3), quick: nice[0].unit, slow: Math.round(nice[nice.length >> 1].unit * 1.5), why: `Aucune version « ${label} » en vente parmi les offres lues : le prix d'un bon jet sans over ni exo sert de minimum.` };
+  }
   function jetVerdict({ craft = 0, name, tpl, offers: all = [], sales, prices = {} }) {
     // On FM un exemplaire à la fois : les lots ne servent de référence qu'à défaut d'offre à l'unité.
     const singles = all.filter(o => o.lot === 1), lots = all.filter(o => o.lot > 1), offers = singles.length ? singles : all;
@@ -209,6 +220,6 @@ const Market = (() => {
     }
     return out;
   }
-  return { suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
+  return { estimate, suspects, groupName, findName, quick, mergeOffers, read, readList, findRune, assess, quality, same };
 })();
 if (typeof module !== "undefined") module.exports = Market;

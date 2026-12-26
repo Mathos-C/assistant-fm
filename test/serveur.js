@@ -2,7 +2,7 @@
 const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
 (async () => { const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1080, height: 1000 }, acceptDownloads: true }), errs = [], ok = (n, c) => { if (!c) throw Error(n); console.log('ok', n); }; p.on('pageerror', e => errs.push(e.message.slice(0, 200))); p.on('dialog', d => d.accept());
   await p.addInitScript(() => { if (!localStorage['fm.hist']) { localStorage['fm.hist'] = JSON.stringify([{ name: 'Gelano', goal: 'exo', cost: 100, spent: 50, sold: 400, status: 'vendu' }]); localStorage['fm.prices'] = '{"Vi":11,"Chasse":900}'; localStorage['fm.pdates'] = JSON.stringify({ Vi: Date.now() }); localStorage['fm.carnet'] = JSON.stringify({ Gelano: { name: 'Gelano', lvl: 60, added: 1, t: Date.now(), floor: 5000, level: 'yes', budget: 10, hist: [] } }); } });
-  await p.goto('file://' + path.resolve('dist/index.html')); const ev = f => p.evaluate(f);
+  await p.goto(await require('./_page.js')()); const ev = f => p.evaluate(f);
   ok('anciennes données reprises sur Dakal', await ev(() => server === 'Dakal' && prices.Vi === 11 && prices.Chasse === 900 && carnet.Gelano.floor === 5000 && hist[0].srv === 'Dakal'));
   await p.selectOption('#srv', 'Draconiros'); ok('Draconiros vide, item suivi mais sans prix', await ev(() => !prices.Vi && carnet.Gelano && !carnet.Gelano.floor && !carnet.Gelano.t));
   await p.click('[data-tab=prix]'); await p.fill('#bank [data-p="Vi"]', '25'); await p.keyboard.press('Tab'); ok('titre du serveur', /Draconiros/.test(await p.innerText('#pinfo')));

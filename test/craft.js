@@ -1,7 +1,7 @@
 // Fabrication : calcul, sous-recettes, lecture dans l'HDV, serveurs et sauvegarde.
 const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
 (async () => { const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1080, height: 1000 } }), errs = [], ok = (n, c) => { if (!c) throw Error(n); console.log('ok', n); }; p.on('pageerror', e => errs.push(e.message.slice(0, 200)));
-  await p.goto('file://' + path.resolve('dist/index.html')); const ev = (f, a) => p.evaluate(f, a);
+  await p.goto(await require('./_page.js')()); const ev = (f, a) => p.evaluate(f, a);
   await ev(async u => { const i = new Image(); i.src = u; await i.decode(); const c = document.createElement('canvas'); c.width = 2560; c.height = 1440; const g = c.getContext('2d'); setInterval(() => { g.fillStyle = '#f0ecc0'; g.fillRect(0, 0, 2560, 1440); g.drawImage(i, 300, 200); }, 150); navigator.mediaDevices.getDisplayMedia = async () => c.captureStream(10); }, 'data:image/webp;base64,' + fs.readFileSync('test/6.webp').toString('base64'));
   await p.click('[data-tab=craft]'); await p.fill('#cfq', 'gelano'); await p.keyboard.press('Tab'); ok('item ajouté, prix manquants', /8 prix manquants/.test(await p.innerText('#cfrows')) && await p.locator('#cfing tr').count() === 8);
   const q = await ev(() => { let t = 0; for (const [n, q] of recipe('Gelano').ing) { setRes(n, 100, 'main'); t += 100 * q; } drawCraft(); return t; });

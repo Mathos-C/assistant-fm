@@ -70,4 +70,3 @@ $('bmore').onclick = () => { B.n += 50; drawBanque(); };
 $('bclear').onclick = () => { B.sel = []; drawBanque(); };
 $('banque').addEventListener('click', e => { const d = e.target.dataset; if (d.sel) { B.sel = B.sel.includes(d.sel) ? B.sel.filter(n => n !== d.sel) : B.sel.length < MAXSEL ? [...B.sel, d.sel] : B.sel; } else if (d.sdel) B.stats.splice(+d.sdel, 1); else if (d.fol) follow(d.fol); else return; drawBanque(); });
 $('banque').addEventListener('change', e => { const d = e.target.dataset; if (d.coef) { const v = Math.min(4000, num(e.target.value)); if (v > 0) coefs[d.coef] = [v, Date.now()]; else delete coefs[d.coef]; save('coefs', coefs); drawBanque(); } else if (d.smin != null) { B.stats[+d.smin].min = num(e.target.value); drawBanque(); } });
-view('intro');

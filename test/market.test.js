@@ -50,3 +50,12 @@ t('cas réel du Taille-haie : 999 écarté, arme de chasse et over séparés', (
   offers[0].ok = true; A.equal(M.assess({ tpl: tp, offers, sales: { median: 4462, sold: 390, days: 30 }, prices: {} }).floor, 999);
   const pa = M.assess({ tpl: tp, offers: [f(5000, [42, 17, 10, 10, 10]), f(5100, [42, 17, 10, 10, 10]), { ...f(900000, [45, 18, 9, 9, 9]), jet: [...f(1, [45, 18, 9, 9, 9]).jet, { key: 'PA', val: 1 }] }], sales, prices }); A.equal(pa.strats[0].ease, 'loterie'); A.equal(pa.level, 'no');
 });
+t('prix conseillé : jet normal, meilleur que tout, arme de chasse, version absente', () => {
+  const f = (p, a, b, x = []) => ({ ...o(p, a, b), jet: [...o(p, a, b).jet, ...x] }), H = [{ key: 'Arme de chasse', val: 1 }], J = (a, b, x = []) => [{ key: 'Force', val: a }, { key: 'Vitalité', val: b }, ...x];
+  const offers = [f(10000, 32, 105), f(12000, 36, 120), f(20000, 44, 135), f(26000, 47, 140), f(30000, 48, 146), f(35000, 32, 110, H), f(39000, 40, 130, H)], E1 = (jet, median = 11000) => M.estimate({ jet, tpl: big, offers, median });
+  const mid = E1(J(43, 134)); A.equal(mid.quick, 19999); A.equal(mid.slow, 29999); A.equal(mid.n, 5); A.equal(mid.trust, 'Moyenne');
+  const top = E1(J(50, 150)); A.ok(top.quick >= 20000 && top.slow > top.quick); A.equal(top.group, 'Beau jet');
+  const ch = E1(J(33, 112, H)); A.equal(ch.group, 'Arme de chasse'); A.equal(ch.quick, 34999); // jamais comparé aux jets normaux
+  const ov = E1(J(45, 260)); A.equal(ov.trust, 'Faible'); A.equal(ov.quick, 20000); A.match(ov.why, /minimum/);
+  A.ok(!M.estimate({ jet: J(40, 120), tpl: big, offers: [] }).quick);
+});

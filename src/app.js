@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmt = n => Math.round(n || 0).toLocaleString('fr-FR');
 // Prix des runes et carnet : un jeu de données par serveur. Le reste est commun.
-const SERVERS = ['Dakal', 'Draconiros', 'Brial', 'Hell Mina', 'Imagiro', 'Kourial', 'Mikhal', 'Ombre', 'Orukam', 'Rafal', 'Salar', 'Tal Kasha', 'Tylezia'], SCOPED = ['prices', 'pdates', 'psrc', 'carnet', 'res', 'coefs'];
+const SERVERS = ['Dakal', 'Draconiros', 'Brial', 'Hell Mina', 'Imagiro', 'Kourial', 'Mikhal', 'Ombre', 'Orukam', 'Rafal', 'Salar', 'Tal Kasha', 'Tylezia'], SCOPED = ['prices', 'pdates', 'psrc', 'carnet', 'res', 'coefs', 'marche'];
 let server = 'Dakal';
 const skey = (k, srv = server) => 'fm.' + (SCOPED.includes(k) ? srv + '.' : '') + k;
 const load = (k, d, srv) => { try { return JSON.parse(localStorage.getItem(skey(k, srv))) ?? d; } catch { return d; } };
@@ -54,6 +54,7 @@ $('scan').onclick = async () => {
     const raw = r.lines.map(l => ({ ...l, min: l.min ?? 0, max: l.max ?? 0 })), known = Engine.identify(raw, r.name);
     S = { name: r.name || known?.name || '', level: known?.level || 0, goal: 'revente', reliquat: r.reliquat ?? 0, lines: Engine.defaults(raw, plan?.goal || 'revente', known?.level), spent: 0, journal: [], count: {}, style: 'prudent', resale: lastSale(r.name || known?.name), ...(plan || {}) }; plan = null;
     S.notes = [...(r.reliquat == null ? ['Reliquat non lu : saisis-le.'] : []), ...r.lines.filter(l => l.max == null).map(l => `${l.key} : max non lu. Laisse 0 si c'est un exo, sinon corrige.`), ...r.unknown.map(u => `Ligne non reconnue : « ${u} »`)];
+    for (const k of ['gate', 'live', 'bilan']) reached.delete(k);
     showSetup(); say('Vérifie les valeurs lues avant de commencer.');
   } finally { busy = false; }
 };
@@ -124,11 +125,13 @@ function lastSale(name) { return name ? hist.find(h => h.sold && h.name === name
 const FLOW = ['intro', 'scanv', 'setup', 'gate', 'live', 'bilan', 'etude'], VIEWS = [...FLOW, 'prix', 'dash', 'idees', 'majs', 'craft', 'banque'];
 const STEPS = [['etude', 'Marché'], ['scanv', 'Item'], ['setup', 'Objectif'], ['gate', 'Prix'], ['live', 'FM'], ['bilan', 'Bilan']];
 let flowView = 'intro', path = 'fm', popping = false;
+// Étapes déjà vues : on peut y revenir, en arrière comme en avant, si leurs données existent encore.
+const reached = new Set(), canGo = v => reached.has(v) && (v === 'bilan' ? !!last && !S : v === 'live' ? !!S?.started : ['setup', 'gate'].includes(v) ? !!S : true);
 // Revenir à une étape sans rien perdre : bouton Retour, étapes cliquables et bouton Précédent du navigateur.
 function goTo(v) {
-  if (['setup', 'gate', 'live'].includes(v) && !S || v === 'live' && !S?.started || v === 'bilan') v = 'intro';
+  if (['setup', 'gate', 'live'].includes(v) && !S || v === 'live' && !S?.started || v === 'bilan' && !last) v = 'intro';
   if (v === 'etude') { path = 'marche'; view('etude'); drawStudy(); say('Étude reprise.'); }
-  else if (v === 'setup') { live = false; showSetup(); } else if (v === 'gate') openGate(); else if (v === 'live') $('back').click(); else view(v);
+  else if (v === 'setup') { live = false; showSetup(); } else if (v === 'gate') openGate(); else if (v === 'live') $('back').click(); else if (v === 'bilan') { view('bilan'); drawBilan(); } else view(v);
 }
 window.addEventListener('popstate', e => { popping = true; try { goTo(e.state?.v || 'intro'); } finally { popping = false; } });
 document.addEventListener('click', e => { const g = e.target.closest?.('[data-go]')?.dataset.go; if (g) goTo(g); });
@@ -138,7 +141,8 @@ function view(v) {
   for (const k of VIEWS) $(k).hidden = k !== v; document.body.dataset.view = v;
   document.querySelectorAll('nav [data-tab]').forEach(b => { if (b.dataset.tab === (flow ? 'flow' : v)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   const st = STEPS.slice(path === 'marche' ? 0 : 1), at = st.findIndex(s => s[0] === v);
-  $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = `<li class="prev"><button data-go="${at > 0 && v !== 'bilan' ? st[at - 1][0] : 'intro'}">← ${at > 0 && v !== 'bilan' ? 'Retour' : 'Accueil'}</button></li>` + st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${i < at && v !== 'bilan' ? `<button class="link" data-go="${k}">${t}</button>` : t}</li>`).join('');
+  reached.add(v); const prev = st.slice(0, Math.max(0, at)).reverse().find(x => canGo(x[0])), next = st.slice(at + 1).find(x => canGo(x[0]));
+  $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = `<li class="prev"><button data-go="${prev ? prev[0] : 'intro'}">← ${prev ? 'Retour' : 'Accueil'}</button></li>` + st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${i !== at && canGo(k) ? `<button class="link" data-go="${k}">${t}</button>` : t}</li>`).join('') + (next ? `<li class="next"><button data-go="${next[0]}">Suivant : ${next[1]} →</button></li>` : '');
   if (!popping && history.state?.v !== v) try { history[history.state ? 'pushState' : 'replaceState']({ v }, ''); } catch { /* sans historique */ }
   $('resume').hidden = !S?.started; $('rname').textContent = S?.name || 'Item';
   $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'craft'].includes(v) || !('documentPictureInPicture' in window);
@@ -146,7 +150,7 @@ function view(v) {
   badge(); pipDraw();
 }
 document.addEventListener('click', e => { const t = e.target.closest?.('[data-tab]')?.dataset.tab; if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
-$('goFm').onclick = () => { path = 'fm'; plan = null; view('scanv'); };
+$('goFm').onclick = () => { reached.clear(); path = 'fm'; plan = null; view('scanv'); };
 $('back').onclick = () => { live = true; lastPrint = ''; view('live'); refresh(); };
 $('bnew').onclick = () => view('intro');
 // L'overlay montre toujours ce qui se passe : prix, étude ou FM.
@@ -174,6 +178,7 @@ function draw() {
   $('fix').value = S.spent; $('market').value = S.resale || '';
   const m = S.resale ? S.resale * 0.98 - invested() : null;
   $('profit').innerHTML = `<div><span>Investi</span><b>${fmt(invested())}</b></div><div><span>Vendre au moins</span><b>${fmt(breakEven())}</b></div><div><span>Bénéfice prévu</span><b class="${m == null ? '' : m >= 0 ? 'pos' : 'neg'}">${m == null ? '—' : fmt(m)}</b></div>`;
+  const ev = estimate(S.name, S.lines); $('now').innerHTML = ev.quick ? `Valeur estimée maintenant : <b>${fmt(ev.quick)}</b>${ev.slow > ev.quick ? ` à <b>${fmt(ev.slow)}</b>` : ''} <span class="mut">(${esc(ev.group)}, fiabilité ${ev.trust.toLowerCase()})</span>` : '';
   $('journal').innerHTML = S.journal.slice(-60).reverse().map(j => `<div class="jr"><span class="dot ${TYPES[j.type][1]}">${TYPES[j.type][0]}</span><span>${esc(j.txt)}</span></div>`).join('') || '<span class="mut">Les résultats apparaîtront ici.</span>';
 }
 function apply(r) {
@@ -240,7 +245,7 @@ $('pip').onclick = async () => {
 
 // ---------- Étude de marché ----------
 let touring = false; // vrai seulement pendant la tournée du carnet
-$('hdv').onclick = () => { touring = false; path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
+$('hdv').onclick = () => { reached.clear(); touring = false; path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
 $('mquit').onclick = () => view('intro');
 $('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
 $('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
@@ -296,6 +301,7 @@ function drawStudy() {
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
   $('mhelp').hidden = !a.target || !a.budget; if (a.target && a.budget) { const left = Math.floor(a.target * 0.98 - (a.buy || a.floor)); $('mhelp').innerHTML = `<h2>Comprendre ces chiffres</h2><p><b>Coût si tout passe (${k0(a.minCost)})</b> : ${a.strat ? `le prix des runes pour ajouter « ${esc(a.strat.name)} », si aucune ne ratait` : 'le prix des runes pour amener la moins chère à un beau jet, si aucune ne ratait'}. Ça n'arrive presque jamais : compte plusieurs fois ce montant.</p><p><b>Budget runes conseillé (${a.budget ? fmt(a.budget) : '—'})</b> : à ne pas dépasser. En revendant ${fmt(a.target)}, il te reste ${fmt(Math.max(0, left))} après l'achat et la taxe ; l'appli en garde 30 % comme bénéfice.</p>`; }
   $('mname').textContent = study?.name || 'Aucun item lu'; if (document.activeElement !== $('mfix')) $('mfix').value = ''; $('muse').disabled = !study?.offers.length;
+  drawMine();
   const kindsAll = new Set(), offs = (study?.offers || []).map((o, i) => { const q = o.jet && study.tpl ? Market.quality(o.jet, study.tpl) : null, g = !o.jet ? 'À survoler' : q?.kinds.length ? Market.groupName(q.kinds) : q?.q >= 0.85 ? 'Beau jet' : 'Jet normal'; kindsAll.add(g); return { o, i, q, g }; });
   if (!kindsAll.has(mfilter)) mfilter = '';
   $('mkinds').innerHTML = kindsAll.size > 1 ? [['', `Toutes (${offs.length})`], ...[...kindsAll].map(g => [g, `${g} (${offs.filter(x => x.g === g).length})`])].map(([k, t]) => `<button data-mk="${esc(k)}" aria-pressed="${k === mfilter}">${esc(t)}</button>`).join('') : '';
