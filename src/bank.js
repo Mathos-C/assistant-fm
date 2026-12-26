@@ -133,7 +133,7 @@ $('dsrv').onclick = e => { if (e.target.dataset.all == null) return; allSrv = !!
 // ---------- Serveur ----------
 function setServer(s) {
   server = s; save('server', s); prices = load('prices', {}); pdates = load('pdates', {}); psrc = load('psrc', {}); carnet = loadCarnet(); res = cleanRes(load('res', {})); coefs = load('coefs', {}); marche = cleanMarche(load('marche', {})); brise = load('brise', {});
-  pcand = {}; plast = []; pseen = null; study = null; studies = {}; plan = null; $('srv').value = s;
+  pcand = {}; plast = []; pseen = null; study = null; studies = {}; plan = null; nbOn = false; nbTarget = ''; $('srv').value = s;
 }
 $('srv').innerHTML = SERVERS.map(s => `<option>${esc(s)}</option>`).join(''); $('srv').value = server;
 $('srv').onchange = e => {

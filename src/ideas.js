@@ -33,7 +33,7 @@ function pool(i) {
 const F = { q: '', type: '', diff: '', src: 'prises', kind: '', n: 25 };
 const SRC = { prises: ['Les plus prisés', x => x.share > 0 || x.guide.length || x.mine.length], deux: ['Confirmés par deux sources ou plus', x => (x.share > 0) + (x.guide.length > 0) + new Set(x.mine).size >= 2], mine: ['Cités par mes sources', x => x.mine.length], maj: ['Modifiés par la bêta', x => x.patch], tous: ['Tous les items du niveau', () => true] };
 function filtered(i) { const q = flatN(F.q); return pool(i).filter(x => SRC[F.src][1](x) && (!q || flatN(x.name).includes(q)) && (!F.type || x.type === F.type) && (!F.diff || x.d.label === F.diff) && (!F.kind || x.kind === F.kind)); }
-const seen = c => c.t > 0, stale = c => !seen(c) || Date.now() - c.t > 3 * DAY, ago = t => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
+const seen = c => c.t > 0, part = c => c.title === 'Étude en cours', stale = c => !seen(c) || part(c) || Date.now() - c.t > 3 * DAY, ago = t => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d === 1 ? 'hier' : `il y a ${d} j`; };
 const stRank = c => { const k = statut(c.name)?.k, i = ST_ORDER.indexOf(k); return i < 0 ? 98 : i; };
 const ranked = () => { const R = new Map(Object.values(carnet).map(c => [c, stRank(c)])); return [...R.keys()].sort((a, b) => R.get(a) - R.get(b) || (b.budget || 0) - (a.budget || 0) || a.name.localeCompare(b.name)); };
 const toSurvey = () => Object.values(carnet).filter(stale).sort((a, b) => (a.t || 0) - (b.t || 0) || a.added - b.added);
@@ -47,7 +47,12 @@ function noteStudy() {
   Object.assign(c, { t: Date.now(), floor: a.floor || c.floor || 0, median: study.sales?.median || c.median || 0, perDay: a.perDay ?? c.perDay ?? null, level: a.level, title: a.title, target: a.target || 0, budget: a.budget || 0, margin: a.margin ?? null, strat: a.strat?.name || '' });
   save('carnet', carnet); keepMarket(n); note('item', n, { f: a.floor, m: study.sales?.median, v: a.perDay, t: a.target }); noteDays(n, study.days);
 }
-const nextUp = () => toSurvey().find(c => !study || !Market.same(c.name, study.name));
+// Relevé dans le carnet : un item à chercher à la fois, le suivant est proposé quand son étude est complète.
+const nextUp = () => toSurvey().find(c => c.name !== nbTarget && !skipped.has(c.name)), skipped = new Set();
+const nbDone = () => { const c = carnet[nbTarget]; return !!c && !stale(c); };
+function openNb(name) { nbOn = true; nbTarget = name; study = getStudy(name); if ($('notebook').hidden) view('notebook'); else { studying = true; drawStudy(); pipDraw(); } $('nbar').scrollIntoView({ block: 'nearest' }); }
+const nbLine = () => { const n = nextUp(); return nbTarget ? nbDone() ? `<p><b>${esc(nbTarget)} : relevé.</b> ${n ? `Ensuite : <b>${esc(n.name)}</b>` : 'Ton carnet est à jour.'}</p>` : study && canon(study.name) !== nbTarget ? `<p>À chercher : <b>${esc(nbTarget)}</b></p>` : '' : ''; };
+function setHtml(el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } } // ne pas remplacer un bouton pendant qu'on clique dessus
 const pill = c => stPill(statut(c.name));
 const followBtn = n => carnet[n] ? '<button class="link" data-tab="notebook">Dans ton carnet</button>' : `<button data-fol="${esc(n)}">Suivre</button>`;
 function drawIdeas() {
@@ -61,10 +66,13 @@ function drawIdeas() {
   drawSources();
 }
 function drawCarnet() {
+  if (nbOn && nbTarget && !carnet[nbTarget]) { nbTarget = nextUp()?.name || ''; if (nbTarget) study = getStudy(nbTarget); else nbOn = studying = false; }
+  if (nbOn && $('epanel').parentElement !== $('nbpanel')) $('nbpanel').append($('epanel')); $('nbar').hidden = !nbOn; $('nbpanel').hidden = !nbOn;
+  if (nbOn) { const done = nbDone(), n = nextUp(); setHtml($('nbar'), `<div><div class="hk">${done ? 'Relevé terminé' : 'Cherche cet item dans l\'HDV'}</div><h2>${esc(nbTarget)}</h2></div><div class="row">${done ? '' : `<button data-copy="${esc(nbTarget)}">Copier le nom</button>`}${n ? `<button ${done ? 'class="main"' : ''} data-nbnext="${esc(n.name)}">${done ? 'Suivant' : 'Passer à'} : ${esc(n.name)}</button>` : done ? '<span>Ton carnet est à jour.</span>' : ''}</div>`); }
   const all = ranked(), need = toSurvey();
-  $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items depuis « Idées d\'items », ou étudie-les dans l\'HDV : ils arriveront ici.';
+  $('survey').hidden = nbOn; $('ctitle').textContent = `Mon carnet sur ${server} (${all.length})`; $('cneed').textContent = need.length ? `${need.length} item${need.length > 1 ? 's' : ''} à relever dans l'HDV : ${need.slice(0, 4).map(c => c.name).join(', ')}${need.length > 4 ? '…' : ''}` : all.length ? 'Tous les prix du carnet ont moins de 3 jours.' : 'Suis des items depuis « Idées d\'items », ou étudie-les dans l\'HDV : ils arriveront ici.';
   $('survey').disabled = !need.length;
-  $('crows').innerHTML = all.map(c => `<tr><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? ago(c.t) : 'jamais'}</td><td><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join('');
+  setHtml($('crows'), all.map(c => `<tr class="${nbOn && c.name === nbTarget ? 'on' : ''}"><td><b>${esc(c.name)}</b>${c.lvl ? `<br><span class="mut">niveau ${c.lvl | 0}</span>` : ''}</td><td>${pill(c)}<br><span class="mut">${esc(statut(c.name)?.why || '')}</span></td><td>${c.floor ? fmt(c.floor) : '—'}</td><td>${c.target ? fmt(c.target) : '—'}</td><td>${c.budget ? fmt(c.budget) : '—'}</td><td>${c.perDay == null ? '—' : c.perDay < 10 ? c.perDay.toFixed(1).replace('.', ',') : fmt(c.perDay)}</td><td class="${stale(c) ? 'warn' : 'mut'}">${seen(c) ? part(c) ? 'à finir' : ago(c.t) : 'jamais'}</td><td class="act"><button data-nb="${esc(c.name)}">${seen(c) && !part(c) ? 'Actualiser' : 'Relever'}</button><button class="link" data-unf="${esc(c.name)}">Retirer</button></td></tr>`).join(''));
   $('ctable').hidden = !all.length;
 }
 $('idees').addEventListener('click', e => {
@@ -72,12 +80,15 @@ $('idees').addEventListener('click', e => {
   if (d.tr != null) { F.n = 25; tranche = +d.tr; save('tranche', tranche); } else if (d.fol) follow(d.fol); else return;
   drawIdeas();
 });
-$('notebook').addEventListener('click', e => { const n = e.target.dataset.unf; if (n) { unfollow(n); drawCarnet(); } });
+$('notebook').addEventListener('click', async e => {
+  const d = e.target.dataset; if (d.unf) { unfollow(d.unf); drawCarnet(); } else if (d.nb) openNb(d.nb); else if (d.nbnext) { if (!nbDone()) skipped.add(nbTarget); openNb(d.nbnext); }
+  else if (d.copy) try { await navigator.clipboard.writeText(d.copy); say(`« ${d.copy} » copié : colle-le dans la recherche de l'HDV.`); } catch { say('Copie impossible : tape le nom dans l\'HDV.'); }
+});
 $('folall').onclick = () => { filtered(tranche).slice(0, 10).forEach(x => follow(x.name)); drawIdeas(); };
 $('more').onclick = () => { F.n += 50; drawIdeas(); };
 for (const [id, k] of [['fq', 'q'], ['ftype', 'type'], ['fdiff', 'diff'], ['fsrc', 'src'], ['fkind', 'kind']]) $(id).addEventListener(k === 'q' ? 'input' : 'change', e => { F[k] = e.target.value; F.n = 25; drawIdeas(); });
 $('fsrc').innerHTML = Object.entries(SRC).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('');
-$('survey').onclick = () => { study = null; $('hdv').click(); touring = true; drawStudy(); };
+$('survey').onclick = () => { skipped.clear(); nbTarget = ''; const n = nextUp(); if (n) openNb(n.name); };
 function drawTips() {
   const best = ranked().filter(c => ['rentable', 'risque', 'over'].includes(statut(c.name)?.k) && c.budget > 0).slice(0, 3);
   $('tips').innerHTML = best.map(c => `<div class="jr"><span><b>${esc(c.name)}</b> <span class="mut">relevé ${ago(c.t)}</span></span><span style="margin-left:auto">${pill(c)} achat ${fmt(c.floor)}, beau jet ${fmt(c.target)}</span></div>`).join('') || '<p class="mut">Relève les prix de quelques items pour voir ici les plus prometteurs.</p>';

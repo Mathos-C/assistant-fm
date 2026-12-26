@@ -18,7 +18,7 @@ function drawHome() {
   const T = [[old, `prix de rune${old > 1 ? 's' : ''} à mettre à jour`, 'prix'], [need, `item${need > 1 ? 's' : ''} du carnet à relever`, 'notebook'], [sell, `item${sell > 1 ? 's' : ''} en vente : vendu${sell > 1 ? 's' : ''} ?`, 'dash'], [beta, `items changent dans la bêta`, 'majs']].filter(x => x[0]);
   $('htodo').innerHTML = T.map(([k, x, v]) => `<button class="hd" data-tab="${v}"><b>${fmt(k)}</b><span>${x}</span></button>`).join('') || '<p>Tout est à jour. Bonne forge !</p>';
 }
-$('intro').addEventListener('click', e => { const n = e.target.closest('[data-lead]')?.dataset.lead; if (n) { $('hdv').click(); study = getStudy(n); drawStudy(); } });
+$('intro').addEventListener('click', e => { const n = e.target.closest('[data-lead]')?.dataset.lead; if (n) openNb(n); });
 // Animations : visibles par défaut, à couper d'un clic.
 function setAnim(on) { document.body.classList.toggle('calm', !on); if (pip) pip.document.body.classList.toggle('calm', !on); $('anim').textContent = on ? 'Couper les animations' : 'Activer les animations'; $('anim').setAttribute('aria-pressed', on); }
 $('anim').onclick = () => { const on = document.body.classList.contains('calm'); save('anim', on); setAnim(on); };

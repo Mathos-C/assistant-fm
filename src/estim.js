@@ -23,7 +23,7 @@ function estHtml(e, cost) {
   ${e.quick < be ? `<p class="warn">⚠ Il faudrait le vendre au moins ${fmt(be)} pour ne pas perdre d'argent. Attends, ou garde-le pour toi.</p>` : ''}${e.m && e.quick > e.m * 3 ? `<p class="warn">⚠ C'est ${Math.round(e.quick / e.m)} fois le prix médian vendu (${fmt(e.m)}) : la vente peut être longue.</p>` : ''}${old ? `<p class="warn">⚠ Prix relevés ${ago(e.t)} : refais un tour dans l'HDV avant de le mettre en vente.</p>` : ''}<p class="mut">Ce sont des prix demandés par d'autres vendeurs, pas des ventes assurées.</p>`;
 }
 function drawBilan() { if (!last) return; const e = estimate(last.name, last.jet || []); $('bestim').innerHTML = estHtml(e, inv(last)); $('bscan').textContent = e.none ? 'Relever les prix dans l\'HDV' : 'Actualiser les prix dans l\'HDV'; }
-$('bscan').onclick = () => { study = getStudy(canon(last.name)); touring = false; goTo('etude'); say(`Ouvre « ${study.name} » dans l'HDV et survole quelques offres : le prix conseillé s'affiche au fur et à mesure.`); };
+$('bscan').onclick = () => { study = getStudy(canon(last.name)); goTo('etude'); say(`Ouvre « ${study.name} » dans l'HDV et survole quelques offres : le prix conseillé s'affiche au fur et à mesure.`); };
 // Dans l'étude : si tu as cet item en vente (ou en cours de FM), son prix conseillé suit les offres lues.
 function drawMine() {
   const mine = study && hist.find(h => h.srv === server && h.status === 'vente' && h.jet?.length && canon(h.name) === canon(study.name)); $('mminec').hidden = !mine; if (!mine) return;

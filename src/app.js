@@ -22,6 +22,7 @@ const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête t
 const regles = { ventes: 10, marge: 20, ...load('regles', {}) };
 let S = null, prices = load('prices', {}), pdates = load('pdates', {}), hist = load('hist', []), stats = load('stats', {}), tries = load('tries', []);
 let pricing = false, studying = false, study = null, studies = {}, plan = null;
+let nbOn = false, nbTarget = ''; // relevé en cours dans le carnet, et item à chercher
 let video = null, anchor = null, live = false, pip = null, advice = null, lastPrint = '', cand = null, busy = false, missing = 0;
 const say = t => { $('status').textContent = t; };
 
@@ -148,7 +149,7 @@ window.addEventListener('popstate', e => { popping = true; try { goTo(e.state?.v
 document.addEventListener('click', e => { const g = e.target.closest?.('[data-go]')?.dataset.go; if (g) goTo(g); });
 function view(v) {
   const flow = FLOW.includes(v); if (flow && v !== 'intro') flowView = v;
-  studying = v === 'etude'; if (v !== 'gate') pricing = false;
+  studying = v === 'etude' || v === 'notebook' && nbOn; if (v === 'etude') $('etude').append($('epanel')); if (v !== 'gate') pricing = false;
   for (const k of VIEWS) $(k).hidden = k !== v; document.body.dataset.view = v;
   const tab = v === 'intro' ? 'intro' : flow ? 'flow' : v, grp = document.querySelector(`nav .sub [data-tab="${tab}"]`)?.parentElement;
   document.querySelectorAll('nav [data-tab], nav [data-top]').forEach(b => { if (b.dataset.tab === tab || grp && b.dataset.top === grp.id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -158,8 +159,8 @@ function view(v) {
   $('steps').hidden = !flow || v === 'intro'; $('steps').innerHTML = `<li class="prev"><button data-go="${prev ? prev[0] : 'intro'}">← ${prev ? 'Retour' : 'Accueil'}</button></li>` + st.map(([k, t], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="ok"' : ''}>${i !== at && canGo(k) ? `<button class="link" data-go="${k}">${t}</button>` : t}</li>`).join('') + (next ? `<li class="next"><button data-go="${next[0]}">Suivant : ${next[1]} →</button></li>` : '');
   if (!popping && history.state?.v !== v) try { history[history.state ? 'pushState' : 'replaceState']({ v }, ''); } catch { /* sans historique */ }
   if (v === 'intro') drawHome();
-  $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'banque'].includes(v) || !('documentPictureInPicture' in window);
-  if (v === 'prix') drawBank(); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'notebook') drawCarnet(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'suivi') drawSuivi(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
+  $('pip').hidden = !['live', 'etude', 'gate', 'prix', 'banque', 'notebook'].includes(v) || !('documentPictureInPicture' in window);
+  if (v === 'prix') drawBank(); if (v === 'dash') drawDash(); if (v === 'idees') drawIdeas(); if (v === 'notebook') nbOn ? drawStudy() : drawCarnet(); if (v === 'majs') drawMaj(); if (v === 'banque') drawBanque(); if (v === 'suivi') drawSuivi(); if (v === 'scanv') $('planned').textContent = plan ? `Achat noté : ${fmt(plan.cost)} kamas. Prix visé : ${fmt(plan.resale)}.` : '';
   badge(); pipDraw();
 }
 document.addEventListener('click', e => { const g = e.target.closest?.('[data-top]')?.dataset.top, t = g ? $(g).dataset.last || $(g).firstElementChild.dataset.tab : e.target.closest?.('[data-tab]')?.dataset.tab; if (t === 'flow' && flowView === 'intro') return $('goFm').click(); if (t) { view(t === 'flow' ? flowView : t); if (t === 'flow' && flowView === 'etude') drawStudy(); if (t === 'flow' && flowView === 'gate') openGate(); } });
@@ -261,14 +262,13 @@ $('pip').onclick = async () => {
 };
 
 // ---------- Étude de marché ----------
-let touring = false; // vrai seulement pendant la tournée du carnet
-$('hdv').onclick = () => { reached.clear(); touring = false; path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
-$('mquit').onclick = () => { flowView = 'intro'; view('intro'); };
+$('hdv').onclick = () => { reached.clear(); path = 'marche'; live = false; view('etude'); say('Étude en cours : navigue normalement dans l\'HDV.'); drawStudy(); };
+$('mquit').onclick = () => { if (!$('notebook').hidden) { nbOn = false; study = null; return view('notebook'); } flowView = 'intro'; view('intro'); };
 $('mfix').onchange = e => { const it = itemIndex[flatN(e.target.value)]; if (!it) return say('Item introuvable : choisis un nom dans la liste.'); const old = study; study = getStudy(it[0]); study.forced = true; if (old && old !== study && !study.offers.length && !itemIndex[flatN(old.name)]) study.offers = old.offers; e.target.value = ''; drawStudy(); };
-$('mreset').onclick = () => { if (study) delete studies[study.id]; study = null; drawStudy(); };
+$('mreset').onclick = () => { if (study) delete studies[study.id]; study = nbOn && nbTarget ? getStudy(nbTarget) : null; drawStudy(); };
 $('muse').onclick = () => {
   const a = assessStudy(), x = a.strat?.kinds[0]; plan = { name: canon(study.name), cost: Math.round(a.buy || a.floor || 0), resale: Math.round(a.target || 0), budget: a.budget || 0, ...(x ? { goal: x.t, [x.t]: { key: x.key, target: x.val } } : {}) };
-  view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} »${a.strat ? `, objectif ${a.strat.name}` : ''}. Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
+  path = 'marche'; reached.add('etude'); view('scanv'); say(`Achat, prix visé et limite notés pour « ${study.name} »${a.strat ? `, objectif ${a.strat.name}` : ''}. Pose l'item dans Forgemager, puis clique sur « Scanner l'item ».`);
 };
 // Un jet est accepté si toutes les stats de l'item sont lues, même quand l'infobulle contient d'autres lignes.
 function goodJet(tip, tpl) { return tpl?.length ? tpl.filter(t => tip.stats.some(s => s.key === t.key)).length >= Math.max(1, tpl.length - (tip.bad.length ? 0 : 2)) : !tip.bad.length; }
@@ -309,15 +309,16 @@ function studyCard() {
   if (a.title !== vtitle) { vtitle = a.title; vAt = Date.now(); }
   return `<div class="adv ${a.level} ${Date.now() - vAt < 600 ? 'pop' : ''}"><div class="eyebrow">${esc(study?.name || 'Étude de marché')} · ${esc(server)}</div><div class="big">${esc(a.title)}</div>${a.why ? `<p>${esc(a.why)}</p>` : ''}${a.level === 'wait' && a.todo[0] ? `<p>${esc(a.todo[0])}</p>` : ''}
   <div class="foot"><div><span>Moins cher</span><b>${k0(a.floor)}</b></div><div><span>Médian vendu</span><b>${k0(study?.sales?.median)}</b></div><div><span>Ventes / jour</span><b>${a.perDay == null ? '—' : a.perDay < 10 ? a.perDay.toFixed(1).replace('.', ',') : fmt(a.perDay)}</b></div></div>
-  ${a.target ? `<div class="foot"><div><span>${a.strat ? 'Affiché dès' : 'Beau jet dès'}</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${touring && nextUp() ? `<p class="mut">Prochain item de ton carnet à étudier : <b>${esc(nextUp().name)}</b></p>` : ''}</div>`;
+  ${a.target ? `<div class="foot"><div><span>${a.strat ? 'Affiché dès' : 'Beau jet dès'}</span><b>${fmt(a.target)}</b></div><div><span>Budget runes conseillé</span><b>${a.budget ? fmt(a.budget) : '—'}</b></div><div><span>Coût si tout passe</span><b>${k0(a.minCost)}</b></div></div>` : ''}<p class="mut">${n} jet${n > 1 ? 's' : ''} lu${n > 1 ? 's' : ''} sur ${study?.offers.length || 0} offres</p>${nbOn && !$('notebook').hidden ? nbLine() : ''}${video ? '' : '<p class="warn">Partage d\'abord l\'écran du jeu.</p>'}</div>`;
 }
 let mfilter = '';
-$('etude').addEventListener('click', e => {
+$('epanel').addEventListener('click', e => {
   const d = e.target.dataset; if (d.mk != null) mfilter = d.mk; else if (d.okoff) study.offers[+d.okoff].ok = true;
   else if (d.deloff) { const o = study.offers.splice(+d.deloff, 1)[0]; if (!study.offers.some(p => p.price === o.price && p.lot === o.lot)) (study.hide ||= {})[o.lot + ':' + o.price] = 1; noteStudy(); }
   else if (e.target.id === 'mundo') study.hide = {}; else return; drawStudy();
 });
 function drawStudy() {
+  if (!$('notebook').hidden) drawCarnet();
   const a = assessStudy(), h = studyCard();
   $('verdict').innerHTML = h; pipDraw();
   $('mtodo').innerHTML = (a.todo.length ? '<ol>' + a.todo.map(t => `<li>${esc(t)}</li>`).join('') + '</ol>' : '<p>Tout est lu. Survole d\'autres offres pour affiner.</p>') + a.notes.map(t => `<p class="warn">${esc(t)}</p>`).join('');
