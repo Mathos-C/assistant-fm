@@ -21,6 +21,7 @@ const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête t
 }
 const regles = { ventes: 10, marge: 20, ...load('regles', {}) };
 let S = null, prices = load('prices', {}), pdates = load('pdates', {}), hist = load('hist', []), stats = load('stats', {}), tries = load('tries', []);
+Engine.use(Plan.arbiter(tries).by);
 let pricing = false, studying = false, study = null, studies = {}, plan = null;
 let nbOn = false, nbTarget = ''; // relevé en cours dans le carnet, et item à chercher
 let video = null, anchor = null, live = false, pip = null, advice = null, lastPrint = '', cand = null, busy = false, missing = 0;
@@ -240,7 +241,7 @@ function apply(r) {
     const l = S.lines.find(l => l.key === exp.key) || { key: exp.key, val: 0, max: 0 }, lvl = Engine.odds(S.lines, l, exp, S.level).level;
     const s = stats[lvl] ||= { ok: 0, n: 0 }; s.n++; if (ev.type !== 'EC') s.ok++; save('stats', stats);
     tries.push({ d: Date.now(), item: S.name, niveau: S.level, lignes: S.lines.filter(x => x.max > 0).length, rune: exp.name, poids: exp.w, val: l.val, min: l.min, max: l.max, poidsItem: Math.round(Engine.weightOf(S.lines) * 10) / 10, poidsMax: Engine.weightOf(S.lines.map(x => ({ ...x, val: x.max }))), reliquat: S.reliquat, res: ev.type, conseil: !S.other });
-    if (tries.length > 20000) tries.shift(); save('tries', tries);
+    if (tries.length > 20000) tries.shift(); save('tries', tries); if (tries.length % 10 === 0) Engine.use(Plan.arbiter(tries).by);
   }
   const ch = [...ev.gains.map(g => `+${g.n} ${g.key}`), ...ev.losses.map(g => `−${g.n} ${g.key}`), ev.dRel ? `reliquat ${ev.dRel > 0 ? '+' : '−'}${Math.abs(ev.dRel)}` : ''].filter(Boolean).join(', ');
   fx = ev.type; fxAt = Date.now(); setTimeout(() => { if (Date.now() - fxAt > 850) pipDraw(); }, 950);

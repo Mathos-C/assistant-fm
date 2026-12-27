@@ -104,16 +104,15 @@ t('plusieurs overs et exos : ordre, cumul et limites', () => {
   A.equal(E.goalDifficulty({ goal: 'mixte', lines: N, level: 60, specs: [P, PA] }).label, 'Loterie'); A.ok(E.goalDifficulty({ goal: 'mixte', lines: N, level: 60, specs: [P, C] }).d > E.goalDifficulty({ goal: 'over', lines: N, level: 60, specs: [P] }).d);
   A.deepEqual(E.specsOf({ goal: 'over', lines: N, over: P }).map(x => x.key), ['Puissance']); A.deepEqual(E.specsOf({ goal: 'beau', lines: N, specs: [P] }), []); // ancienne FM reprise, autre objectif
 });
-t('formule des chances : cas calculés à la main d\'après les règles de DoFocus', () => {
-  const f = o => { const c = E.formula({ level: 200, a: 1, p: 1, ...o }); return [Math.round(c.sc * 1000) / 10, Math.round(c.sn * 1000) / 10]; };
-  A.deepEqual(f({ v: 5, min: 1, max: 20 }), [47.5, 50]); // difficulté 5
-  A.deepEqual(f({ v: 22, min: 20, max: 40 }), [31.5, 50]); // rune trop petite : 22 fois la rune, 8 de trop, +32
-  A.deepEqual(f({ v: 12, min: 5, max: 14 }), [25, 50]); // palier des 80 % entre min et max : +45
-  A.deepEqual(f({ v: 11, min: 5, max: 14 }), [47.5, 50]); // 78 % de la fourchette : pas encore, même à 86 % du max
-  A.deepEqual(f({ v: 100, min: 80, max: 100, a: 10 }), [2, 36.3]); // over de 10 : 5 + 65 + 40 = 110
-  A.deepEqual(f({ v: 5, min: 1, max: 20, level: 150, q: 0.5 }), [53.5, 46.5]); // petit niveau : −12
-  A.deepEqual(f({ v: 5, min: 1, max: 20, q: 1 }), [17.5, 50]); A.deepEqual(f({ v: 5, min: 1, max: 20, exo: true }), [17.5, 50]); // item parfait, ou déjà exo PA : +60
-  A.deepEqual(f({ v: 0, max: 0, p: 100 }), [1.5, 0]); A.deepEqual(f({ v: 0, max: 0, p: 30 }), [1, 0]); A.deepEqual(f({ v: 0, max: 0, p: 5, unique: true }), [1, 34]); A.deepEqual(f({ v: 0, max: 0, p: 6, q: 0.85 }), [3.5, 41.8]);
+t('formule publiée par DoFocus : commentaire épinglé et valeurs lues dans son simulateur par Huz', () => {
+  const f = o => { const c = E.formula({ level: 200, a: 1, p: 1, by: 'publiee', ...o }); return [Math.round(c.sc * 1000) / 10, Math.round(c.sn * 1000) / 10]; }, eau = v => f({ v, min: 16, max: 20, p: 5 });
+  A.deepEqual([eau(15), eau(16), eau(18)].map(x => x[0]), [19, 13, 2]); // Anneau Volkorne, Dommages Eau : lus 19 %, 13 % et 2 %
+  A.equal(f({ v: 5, min: 1, max: 20 })[0], 47.5); A.deepEqual(f({ v: 10, min: 5, max: 13 }), [25, 50]); // difficulté 5, puis palier des 80 % : 50
+  A.deepEqual(f({ v: 100, min: 80, max: 100, a: 10 }), [2, 36.3]); // over de 10 : 5 + 65 + 40 = 110 → 40 − 0,375 × 10
+  A.deepEqual(f({ v: 5, min: 1, max: 20, level: 150, q: 0.5 }), [53.5, 46.5]); A.deepEqual(f({ v: 5, min: 1, max: 20, exo: true }), [17.5, 50]);
+  A.deepEqual(f({ v: 60, min: 1, max: 200 }), [2, 15]); A.deepEqual(f({ v: 200, min: 1, max: 200, a: 50 }), [2, 5]); // planchers : 15 %, et 5 % en over
+  A.deepEqual(f({ v: 0, max: 0, p: 100 }), [1.5, 0]); A.deepEqual(f({ v: 0, max: 0, p: 5, unique: true }), [1, 34]);
+  const s = o => Math.round(E.formula({ level: 200, a: 1, p: 1, by: 'simulateur', ...o }).sc * 1000) / 10; A.equal(s({ v: 11, min: 5, max: 14 }), 47.5); A.equal(s({ v: 12, min: 5, max: 14 }), 25); A.equal(s({ v: 22, min: 20, max: 40 }), 31.5);
 });
 t('capture réelle de douze runes : issue et poids retrouvés', () => {
   const B = { 'Agilité': 50, 'Sagesse': 20, 'Tacle': 5, 'Vitalité': 200, '% Résistance Feu': 5, 'Dommages Eau': 8, '% Résistance Neutre': 5, 'Dommages Air': 8 }, L = o => Object.entries(B).map(([key, v]) => ({ key, val: v + (o[key] || 0) })), r = n => Object.keys(STATS).flatMap(E.runesOf).find(x => x.name === n), res = (o, a, b, n) => E.explain(L({}), L(o), a, b, r(n))?.type;

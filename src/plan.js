@@ -6,9 +6,14 @@ const Plan = (() => {
   // La formule est-elle juste chez toi ? Pour chaque essai noté, on compare ce qu'elle prévoyait à ce qui est arrivé.
   // K essais fictifs « comme prévu » évitent de tout changer après trois coups de malchance.
   const ZONES = ['bonne', 'moyenne', 'faible', 'loterie'], K = 40, AMT = Object.fromEntries(Object.values(STATS).flatMap(s => s.runes.map(([n, a]) => [n, [a, s.w]])));
-  function forecast(t) {
+  function forecast(t, by) {
     const r = AMT[t.rune]; if (!r || t.val == null) return null; const [a, p] = r, max = Math.max(0, t.max || 0), full = (t.poidsMax || 0) - max * p, q = full > 0 ? Math.min(1, Math.max(0, (t.poidsItem || 0) - Math.max(0, t.val) * p) / full) : 0;
-    const c = Engine.formula({ v: t.val, min: Math.min(t.min || 0, max), max, a, p, level: t.niveau, q, unique: t.rune === 'Chasse' }); return { ...c, z: Engine.zone(c, max, p) };
+    const c = Engine.formula({ v: t.val, min: Math.min(t.min || 0, max), max, a, p, level: t.niveau, q, unique: t.rune === 'Chasse', ...(by ? { by } : {}) }); return { ...c, z: Engine.zone(c, max, p) };
+  }
+  // Laquelle des deux formules explique le mieux tes essais ? On ne quitte la formule publiée que si l'autre est nettement meilleure.
+  function arbiter(tries = []) {
+    let d = 0, n = 0; for (const t of tries) { if ((t.max || 0) <= 0) continue; const a = forecast(t, 'publiee'), b = forecast(t, 'simulateur'); if (!a) continue; const p = c => Math.max(0.01, t.res === 'SC' ? c.sc : t.res === 'SN' ? c.sn : 1 - c.sc - c.sn); n++; d += Math.log(p(b) / p(a)); }
+    return { by: n >= 40 && d > 4 ? 'simulateur' : 'publiee', n, lead: d };
   }
   function learn(tries = []) {
     const zones = Object.fromEntries(ZONES.map(z => [z, { n: 0, ok: 0, sc: 0, pok: 0, psc: 0 }]));
@@ -106,6 +111,6 @@ const Plan = (() => {
     }
     return out;
   }
-  return { cast, ZONES, forecast, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
+  return { cast, arbiter, ZONES, forecast, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
 })();
 if (typeof module !== 'undefined') module.exports = Plan;

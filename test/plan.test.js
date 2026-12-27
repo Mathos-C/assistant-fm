@@ -34,3 +34,7 @@ t('pertes : le compte des poids est juste, et le reliquat ne protège pas un ove
   }
   A.ok(over > 800, 'over touché ' + over); A.ok(pa < 40, 'PA tombé ' + pa);
 });
+t('tes runes tranchent entre les deux formules', () => {
+  let x = 11; const R = () => (x = x * 48271 % 2147483647) / 2147483647, world = (by, n) => Array.from({ length: n }, (_, i) => { const t = { rune: 'Do Eau', val: 15 + i % 3, min: 16, max: 20, niveau: 200, poidsItem: 100, poidsMax: 300 }, f = P.forecast(t, by), r = R(); return { ...t, res: r < f.sc ? 'SC' : r < f.sc + f.sn ? 'SN' : 'EC' }; });
+  A.equal(P.arbiter([]).by, 'publiee'); A.equal(P.arbiter(world('simulateur', 30)).by, 'publiee'); A.equal(P.arbiter(world('publiee', 500)).by, 'publiee'); A.equal(P.arbiter(world('simulateur', 500)).by, 'simulateur');
+});

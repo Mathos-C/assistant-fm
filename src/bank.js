@@ -133,7 +133,7 @@ $('ifile').onchange = async e => {
     // Les anciennes sauvegardes n'avaient pas de serveur : elles viennent de Dakal.
     const all = d.servers || { Dakal: d };
     for (const srv of SERVERS) { const x = all[srv]; for (const k of SCOPED) if (!x) localStorage.removeItem(skey(k, srv)); else localStorage.setItem(skey(k, srv), JSON.stringify(k === 'carnet' ? cleanCarnet(x.carnet) : k === 'psrc' ? x.psrc || {} : k === 'res' ? cleanRes(x.res) : k === 'marche' ? cleanMarche(x.marche) : nums(x[k]))); }
-    hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : [];
+    hist = d.hist.map(clean); stats = d.stats || {}; tries = Array.isArray(d.tries) ? d.tries : []; Engine.use(Plan.arbiter(tries).by);
     if (d.regles) { for (const k of ['ventes', 'marge']) if (Number.isFinite(d.regles[k])) regles[k] = d.regles[k]; save('regles', regles); $('rvent').value = regles.ventes; $('rmarge').value = regles.marge; }
     sources = cleanSources(d.sources); indexSources(); for (const [k, v] of Object.entries({ hist, stats, tries, sources })) save(k, v); if (d.suivi) await restoreSuivi(d.suivi); else { save('suivi1', false); await restoreSuivi({}); seed(); await flush(); } setServer(SERVERS.includes(d.server) ? d.server : server); view('dash'); say('Sauvegarde restaurée.');
   } catch { say('Ce fichier n\'est pas une sauvegarde de l\'Assistant FM.'); } finally { e.target.value = ''; }

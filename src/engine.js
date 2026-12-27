@@ -14,18 +14,22 @@ const Engine = (() => {
 
   // Chances d'une rune. Tout part d'une « difficulté » : critique = (100 − difficulté) / 2, jamais sous 2 %.
   // v : valeur, min, max : fourchette naturelle, a : gain de la rune, p : poids d'un point, q : état des autres lignes (0 à 1).
+  // Deux versions existent : la formule publiée par DoFocus (commentaire épinglé de sa vidéo) et celle de son simulateur actuel.
+  // On suit la publiée, sauf si les essais du joueur donnent nettement raison à l'autre (Plan.arbiter).
+  let version = 'publiee'; const use = v => { version = v; };
   const TRIO = new Set([51, 90, 100]); // poids de la PO, du PM et du PA
-  function formula({ v, min = 0, max, a, p, level, q = 0, exo = false, unique = false }) {
+  function formula({ v, min = 0, max, a, p, level, q = 0, exo = false, unique = false, by = version }) {
     const w = a * p, lv = level || 200, pct = (sc, sn, x = {}) => ({ D: 100, over: 0, sc: sc / 100, sn: sn / 100, ...x });
     if (max <= 0 && min >= 0) { // exo : tout dépend du poids total ajouté
       const t = (v + a) * p; if (unique) return pct(1, 34, { over: t }); if (TRIO.has(p)) return pct(1.5, 0, { over: t });
       let i = t <= 2 ? 57 : t <= 15 ? 57 - (t - 2) * 38 / 13 : t < 25 ? 19 - (t - 15) * 1.9 : 0; if (lv < 100 && t <= 50) i = Math.max(i, 8 - 5 * (t - 25) / 25); if (i <= 0) return pct(1, 0, { over: t });
       const o = i / (100 - i) * Math.exp(1.2 * (0.85 - q)), all = Math.max(1, 100 * o / (1 + o)), sc = Math.max(1, 0.077 * all); return pct(sc, all - sc, { over: t });
     }
-    const g = exo ? 1 : q, over = Math.max(0, v + a - max) * p, fixe = max === min; let D = 5 + 4 * w * Math.max(0, v / a - 14) + 60 * g ** 12; // rune trop petite pour la ligne, et item presque parfait
-    if (over > 0) D += 65 + 4 * over; else if (!fixe && (v + a - min) / (max - min) >= 0.8 - 1e-9) D += 45; // l'over, sinon le palier des 80 % (entre le min et le max)
-    D -= (lv < 170 ? 20 * Math.max(0, 1.1 - g) : 0) + (lv < 100 ? 15 : 0); // les petits niveaux passent mieux
-    const sc = Math.max(2, (100 - D) / 2), sn = over > 0 ? Math.max(5, 40 - 0.375 * (D - 100)) : D <= 100 ? Math.min(50, 100 - sc) : 50 - 0.375 * (D - 100);
+    const pub = by === 'publiee', g = exo ? 1 : q, over = Math.max(0, v + a - max) * p, high = pub ? v + a >= max * 0.8 - 1e-9 : max > min && (v + a - min) / (max - min) >= 0.8 - 1e-9;
+    let D = 5 + (pub ? 12 : 4 * w) * Math.max(0, v / a - 14) + 60 * g ** 12; // rune trop petite pour la ligne, et item presque parfait
+    if (over > 0) D += 65 + 4 * over; else if (high) D += 45; // l'over, sinon le palier des 80 %
+    D -= (lv < 170 ? 20 * Math.max(0, 1.1 - g) : 0) + (!pub && lv < 100 ? 15 : 0); // les petits niveaux passent mieux
+    const sc = Math.max(2, (100 - D) / 2), sn = over > 0 ? Math.max(5, 40 - 0.375 * (D - 100)) : D <= 100 ? Math.min(50, 100 - sc) : Math.max(pub ? 15 : 0, 50 - 0.375 * (D - 100));
     return { D, over, sc: sc / 100, sn: Math.max(0, Math.min(sn, 100 - sc)) / 100 };
   }
   function chance(lines, l, rune, level) {
@@ -141,11 +145,11 @@ const Engine = (() => {
   function defaults(lines, goal, level) {
     // En revente, on vise moins haut sur un item difficile : les derniers points coûtent trop cher.
     const d = difficulty(lines, level).d, part = d < 0.35 ? 0.85 : d < 0.6 ? 0.8 : 0.7, T = goal === 'revente' ? aim(lines, part) : {};
-    // Avant un exo, on s'arrête juste sous 80 % de la fourchette : au-delà, chaque rune critique deux fois moins, et il faut remonter après chaque échec.
+    // Avant un exo, on s'arrête juste sous le palier des 80 % : au-delà, chaque rune critique deux fois moins, et il faut remonter après chaque échec.
     return lines.map(l => {
       const max = l.max || l.val, min = l.min || 0;
       const heavy = W(l.key) * max >= HEAVY && max <= 2 && W(l.key) >= HEAVY;
-      const target = max <= 0 ? l.val : heavy ? max : goal === 'exo' ? Math.max(min, Math.ceil(min + (max - min) * 0.8 - 1e-9) - 1) : goal !== 'revente' ? max : T[l.key] ?? max;
+      const target = max <= 0 ? l.val : heavy ? max : goal === 'exo' ? Math.max(min, Math.ceil((version === 'publiee' ? max * 0.8 : min + (max - min) * 0.8) - 1e-9) - 1) : goal !== 'revente' ? max : T[l.key] ?? max;
       return { ...l, target, role: max <= 0 ? 'ignore' : 'garder' };
     });
   }
@@ -199,8 +203,9 @@ const Engine = (() => {
       const rune = best.w <= rel + EPS ? best : runesOf(l.key).filter(r => r.w <= rel + EPS && r.amt <= best.amt).pop();
       return rune && { l, rune };
     }).filter(Boolean);
-    // En revente, vider le reliquat avant de reposer la grosse rune réussit plus souvent et coûte moins cher (simulations).
-    const risky = s.style === 'risque' || ov.size > 0 || s.style !== 'prudent' && s.goal === 'revente';
+    // Avec la formule publiée, reposer la grosse rune tout de suite réussit bien plus souvent. Avec celle du simulateur,
+    // c'est l'inverse en revente : il vaut mieux vider le reliquat d'abord (comparé par simulation).
+    const risky = s.style === 'risque' || ov.size > 0 || version === 'simulateur' && s.style !== 'prudent' && s.goal === 'revente';
 
     // 2. La grosse rune (PA, PM, PO, invocation) est tombée.
     if (heavyGap && (!risky || rel < 1)) {
@@ -242,6 +247,6 @@ const Engine = (() => {
     const perf = !overs.length && L.filter(l => l.max > 0).every(l => l.val >= l.max);
     return stop('Objectif atteint : arrête-toi là 🎉', `Chaque rune de plus risque de casser ce que tu viens de réussir.${perf ? ' Jet parfait sans over ni exo : une rune de transcendance passerait à coup sûr, mais elle bloque l\'item pour toujours.' : ''}`, 'done');
   }
-  return { TAX, specsOf, identify, difficulty, goalDifficulty, next, explain, aim, formula, chance, zone, countRunes, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
+  return { TAX, specsOf, identify, difficulty, goalDifficulty, next, explain, aim, use, formula, chance, zone, countRunes, confirmsDrop, defaults, runesOf, weightOf, cap, odds, W };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;
