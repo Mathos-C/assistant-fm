@@ -27,6 +27,7 @@ const Market = (() => {
 
   // ---------- Verdict (calcul pur) ----------
   // Qualité d'un jet, de 0 (tout au min) à 1 (tout au max), pondérée par le poids des stats.
+  const ELEM = /^(Force|Intelligence|Chance|Agilité|Puissance|(Dommages|% Résistance|Résistances) (Terre|Feu|Eau|Air|Neutre))$/, famille = k => k.startsWith('Dommages') ? 'd' : /Résistance/.test(k) ? 'r' : 'c';
   function quality(jet, tpl) {
     let got = 0, tot = 0; const special = [], kinds = [];
     for (const t of tpl) {
@@ -35,7 +36,10 @@ const Market = (() => {
       // Un point de trop ne fait pas un over : il faut au moins 3 de poids au-dessus du max.
       if ((v - t.max) * w >= 3) { special.push(`over ${t.key} ${v}`); kinds.push({ t: 'over', key: t.key, val: v, max: t.max }); }
     }
-    for (const j of jet) if (!tpl.some(t => t.key === j.key)) { special.push(STATS[j.key].unique ? 'arme de chasse' : `exo ${j.key} ${j.val}`); kinds.push({ t: 'exo', key: j.key, val: j.val, max: 0 }); }
+    // Dracorune (jeu 3.8) : l'élément d'une stat est changé, sa valeur gardée (70 % vers Puissance). Impossible à refaire avec des runes normales.
+    const lost = tpl.filter(t => ELEM.test(t.key) && t.max > 0 && !jet.some(j => j.key === t.key)), draco = jet.filter(j => !tpl.some(t => t.key === j.key) && ELEM.test(j.key) && !STATS[j.key].unique && lost.some(t => famille(t.key) === famille(j.key) && j.val >= Math.max(2, t.min * 0.65)));
+    if (draco.length) { special.push('draconisé'); kinds.push({ t: 'draco', key: draco[0].key, val: draco[0].val, max: 0 }); }
+    for (const j of jet) if (!tpl.some(t => t.key === j.key) && !draco.includes(j)) { special.push(STATS[j.key].unique ? 'arme de chasse' : `exo ${j.key} ${j.val}`); kinds.push({ t: 'exo', key: j.key, val: j.val, max: 0 }); }
     return { q: tot ? got / tot : 1, special, kinds };
   }
   // Un prix lu sans son premier chiffre (« 4 999 » → 999) : bien moins cher que le reste, et fin d'un autre prix.
@@ -46,7 +50,7 @@ const Market = (() => {
     }
     return out;
   }
-  const groupName = k => k.map(x => x.t === 'exo' ? STATS[x.key].unique ? 'Arme de chasse' : `Exo ${x.key}` : `Over ${x.key}`).sort().join(' + ');
+  const groupName = k => k.some(x => x.t === 'draco') ? 'Draconisé' : k.map(x => x.t === 'exo' ? STATS[x.key].unique ? 'Arme de chasse' : `Exo ${x.key}` : `Over ${x.key}`).sort().join(' + ');
   // Runes pour monter un jet jusqu'aux valeurs voulues : au plus juste (min), puis avec les échecs probables (spend).
   // Le nombre d'échecs est une estimation : il grandit avec la difficulté de l'item.
   function climb(jet, goals, prices, d) {
@@ -67,7 +71,7 @@ const Market = (() => {
   // Ce que rapporteraient les versions spéciales (over, exo) affichées en ce moment.
   function strategies({ rated, tpl, d, floor, median, prices }) {
     const plain = rated.filter(o => !o.kinds.length);
-    const g = {}; for (const o of rated) if (o.kinds.length) (g[groupName(o.kinds)] ||= []).push(o);
+    const g = {}; for (const o of rated) if (o.kinds.length && !o.kinds.some(k => k.t === 'draco')) (g[groupName(o.kinds)] ||= []).push(o);
     return Object.entries(g).map(([name, l]) => {
       const low = l.reduce((a, b) => b.unit < a.unit ? b : a), k = low.kinds;
       // Exemplaire de départ : achat + runes pour égaler le jet de cette version.

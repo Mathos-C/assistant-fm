@@ -70,3 +70,8 @@ t('meilleur achat : pas forcément la moins chère', () => {
   A.equal(M.assess({ tpl: big, offers: [o(10000, 40, 125), o(14000, 41, 126), o(15000, 30, 100), o(60000, 50, 150)], sales, prices: P }).rank.best.unit, 10000); // là, la moins chère gagne
   const m = M.assess({ tpl: big, offers, sales, prices: { Fo: 100 } }); A.equal(m.title, 'Possible, à chiffrer'); A.deepEqual(m.rank.missing, ['Vitalité']);
 });
+t('Dracorune : ni un exo, ni un modèle à imiter', () => {
+  const T = [{ key: 'Chance', min: 30, max: 50 }, { key: 'Vitalité', min: 100, max: 150 }, { key: 'Dommages Eau', min: 5, max: 8 }], j = (...l) => l.map(([key, val]) => ({ key, val })), d = j(['Force', 48], ['Vitalité', 150], ['Dommages Terre', 8]);
+  A.deepEqual(M.quality(d, T).kinds.map(k => k.t), ['draco']); A.equal(M.groupName(M.quality(d, T).kinds), 'Draconisé'); A.deepEqual(M.quality(j(['Chance', 40], ['Vitalité', 120], ['Dommages Eau', 6], ['Force', 5]), T).kinds.map(k => k.t), ['exo']); // vrai exo : la stat d'origine est toujours là
+  const f = (unit, jet) => ({ lot: 1, price: unit, unit, jet }), r = M.assess({ tpl: T, sales, prices: {}, offers: [f(5000, j(['Chance', 32], ['Vitalité', 105], ['Dommages Eau', 5])), f(6000, j(['Chance', 40], ['Vitalité', 120], ['Dommages Eau', 6])), f(900000, d)] }); A.ok(!r.strats.some(s => /Draco|Exo/.test(s.name)));
+});

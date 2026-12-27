@@ -18,8 +18,12 @@ jobs:
         if: github.event_name != 'push'
         run: |
           # Items et runes : le mercredi, ou à la demande
-          if [ '${{ github.event_name }}' = workflow_dispatch ] || [ "$(date +%u)" = 3 ]; then python3 tools/maj.py | tee maj.txt; python3 tools/recettes.py || echo 'Recettes précédentes gardées'; else echo 'Items les plus portés' > maj.txt; fi
-      - name: Items les plus portés
+          if [ '${{ github.event_name }}' = workflow_dispatch ] || [ "$(date +%u)" = 3 ]; then python3 tools/maj.py | tee maj.txt; python3 tools/recettes.py || echo 'Recettes précédentes gardées'; else echo 'Repérage quotidien des stuffs' > maj.txt; fi
+      - name: Items vus dans les stuffs DofusDB
+        if: github.event_name != 'push'
+        continue-on-error: true
+        run: python3 tools/stuffs.py
+      - name: Items vus dans les stuffs DofusRoom
         if: github.event_name != 'push'
         continue-on-error: true # DofusRoom indisponible : on garde la sélection précédente
         run: python3 tools/meta.py
@@ -33,7 +37,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/data.js src/items.js src/meta.js src/patch.js src/recettes.js
+          git add src/data.js src/items.js src/meta.js src/stuffs.js src/patch.js src/recettes.js
           git diff --cached --quiet || { git commit -F maj.txt; git push; }
       - run: node build.js
       - uses: actions/configure-pages@v5
