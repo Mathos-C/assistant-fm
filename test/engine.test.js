@@ -19,7 +19,7 @@ t('sans budget : aucune limite', () => A.equal(E.next(st({ budget: 0, spent: 1e9
 t('objectif atteint', () => A.equal(E.next({ ...st({}), lines: E.defaults(L(50, 20, 10, 10, 10), 'beau') }).kind, 'done'));
 t('reliquat : rune couverte = sans risque', () => { const n = E.next(st({ reliquat: 6 })); A.equal(n.kind, 'rune'); A.ok(n.rune.w <= 6 && n.safe); });
 t('exo proposé seulement quand l\'item est prêt', () => {
-  const s = st({ exo: { key: 'PA', target: 1 } }, 'exo');
+  const s = st({ exo: { key: 'PA', target: 1 } }, 'exo'); s.lines.find(l => l.key === 'Puissance').val = 12;
   A.notEqual(E.next(s).rune.name, 'Ga Pa');
   s.lines = E.defaults(L(50, 20, 10, 10, 10), 'exo'); const n = E.next(s);
   A.equal(n.rune.name, 'Ga Pa'); A.equal(n.odds.level, 'loterie');
@@ -103,4 +103,19 @@ t('plusieurs overs et exos : ordre, cumul et limites', () => {
   const T = E.specsOf({ goal: 'mixte', lines: N, specs: [P, C, { key: 'Puissance', target: 999 }] }); A.deepEqual(T.map(x => [x.t, x.w]), [['over', 20], ['exo', 5], ['over', 60]]); // plafond : 50 de Puissance = 100 de poids
   A.equal(E.goalDifficulty({ goal: 'mixte', lines: N, level: 60, specs: [P, PA] }).label, 'Loterie'); A.ok(E.goalDifficulty({ goal: 'mixte', lines: N, level: 60, specs: [P, C] }).d > E.goalDifficulty({ goal: 'over', lines: N, level: 60, specs: [P] }).d);
   A.deepEqual(E.specsOf({ goal: 'over', lines: N, over: P }).map(x => x.key), ['Puissance']); A.deepEqual(E.specsOf({ goal: 'beau', lines: N, specs: [P] }), []); // ancienne FM reprise, autre objectif
+});
+t('formule des chances : valeurs lues à l\'écran du simulateur DoFocus (vidéos d\'Huz)', () => {
+  const f = o => E.formula({ level: 200, ...o }), pc = x => Math.round(x * 100);
+  A.equal(f({ v: 5, max: 20, a: 1, p: 1 }).sc, 0.475); A.equal(pc(f({ v: 9, max: 11, a: 1, p: 1 }).sc), 25); // palier des 80 %
+  A.equal(pc(f({ v: 15, max: 20, a: 1, p: 20 }).sc), 19); A.equal(pc(f({ v: 16, max: 20, a: 1, p: 20 }).sc), 13); A.equal(f({ v: 18, max: 20, a: 1, p: 20 }).sc, 0.02); A.equal(f({ v: 18, max: 20, a: 1, p: 20 }).sn, 0.5); A.equal(f({ v: 26, max: 40, a: 1, p: 2 }).sc, 0.02);
+  const o = f({ v: 114, max: 100, a: 1, p: 1 }); A.equal(o.sc, 0.02); A.ok(1 - o.sc - o.sn > 0.63 && 1 - o.sc - o.sn < 0.7); // over de 15 : deux échecs sur trois
+  A.deepEqual([f({ v: 0, max: 0, a: 1, p: 100 }).sc, f({ v: 0, max: 0, a: 1, p: 30 }).sn], [0.01, 0]); A.ok(f({ v: 9, max: 11, a: 1, p: 1, level: 169 }).sc > f({ v: 9, max: 11, a: 1, p: 1, level: 170 }).sc);
+  const X = (exo) => E.chance([{ key: 'Force', val: 10, max: 50 }, { key: 'Vitalité', val: 10, max: 200 }, ...(exo ? [{ key: 'PA', val: 1, max: 0 }] : [])], { key: 'Force', val: 10, max: 50 }, { amt: 1 }, 200).sc; A.ok(X(true) < X(false) - 0.2); // avec un exo PA, l'item compte comme parfait
+});
+t('capture réelle de douze runes : issue et poids retrouvés', () => {
+  const B = { 'Agilité': 50, 'Sagesse': 20, 'Tacle': 5, 'Vitalité': 200, '% Résistance Feu': 5, 'Dommages Eau': 8, '% Résistance Neutre': 5, 'Dommages Air': 8 }, L = o => Object.entries(B).map(([key, v]) => ({ key, val: v + (o[key] || 0) })), r = n => Object.keys(STATS).flatMap(E.runesOf).find(x => x.name === n), res = (o, a, b, n) => E.explain(L({}), L(o), a, b, r(n))?.type;
+  const T = Object.fromEntries(['Agilité', 'Tacle', '% Résistance Feu', '% Résistance Neutre', 'Dommages Eau', 'Dommages Air'].map(k => [k, E.runesOf(k).map(x => x.name)]));
+  A.equal(res({ 'Agilité': 3 }, 2.1, 2.1, T['Agilité'][1]), 'SC'); A.equal(res({ Sagesse: -1 }, 2.1, 2.1, T['Agilité'][1]), 'EC'); A.equal(res({ Tacle: 1 }, 2.1, 2.1, T.Tacle[0]), 'SC'); A.equal(res({ Tacle: 1, 'Vitalité': -1, 'Agilité': -2 }, 2.1, 0.3, T.Tacle[0]), 'SN');
+  A.equal(res({ '% Résistance Feu': 1, 'Vitalité': -19, 'Dommages Eau': -1 }, 1.3, 4.1, T['% Résistance Feu'][0]), 'SN'); A.equal(res({ Tacle: -1 }, 4.7, 2.7, T['% Résistance Neutre'][0]), 'EC'); A.equal(res({ 'Dommages Eau': 1, Tacle: -1 }, 3.1, 2.1, T['Dommages Eau'][0]), 'SN'); A.equal(res({ '% Résistance Neutre': -1 }, 4.1, 5.1, T['Dommages Air'][0]), 'EC'); A.equal(res({ 'Dommages Air': 1 }, 0.1, 0.1, T['Dommages Air'][0]), 'SC');
+  A.equal(E.explain([{ key: '% Résistance Feu', val: -5 }, { key: 'Force', val: 30 }], [{ key: '% Résistance Feu', val: -4 }, { key: 'Force', val: 27 }], 0, 0, r(T['% Résistance Feu'][0]))?.type, 'SN'); // malus : moitié du poids
 });

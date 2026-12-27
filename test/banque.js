@@ -1,4 +1,4 @@
-// Banque façon Encyclopédie : filtres, tri, prix lus à l'écran, comparaison, brisage, serveurs.
+// Banque façon Encyclopédie : filtres, tri, prix lus à l'écran, comparaison, serveurs.
 const { chromium } = require('playwright'), fs = require('fs');
 (async () => { const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1180, height: 1000 } }), errs = [], ok = (n, c) => { if (!c) throw Error(n); console.log('ok', n); }; p.on('pageerror', e => errs.push(e.message.slice(0, 200))); const ev = (f, a) => p.evaluate(f, a);
   await p.goto(await require('./_page.js')());
@@ -15,9 +15,8 @@ const { chromium } = require('playwright'), fs = require('fs');
   await p.click('#cap'); await p.waitForFunction(() => /prête/.test($('status').textContent)); await p.click('[data-tri=nom]'); await ev(() => { B.tri = 'nom'; B.dir = 1; drawBanque(); }); const t = Date.now(); await p.click('#bscanp');
   await p.waitForFunction(() => res['Abrabottes']?.[0] === 33400 && res['Abrarc']?.[0] === 26297 && res['Abracaska Ancestral']?.[0] === 132289, null, { timeout: 15000 }); console.log('ok 12 prix lus en', Date.now() - t, 'ms'); await p.waitForTimeout(1300); ok('prix affichés', /33.400/.test(await p.innerText('#blist'))); ok('rien d\'inventé', await ev(() => Object.keys(res).length === 12)); ok('overlay', /12 sur/.test(await ev(() => bankCard())));
   await p.click('[data-more="Abrabottes"]'); ok('détail et panoplie', /Panoplie de l'Abraknyde/.test(await p.innerText('.dt'))); ok('une stat par ligne', await ev(() => { const y = [...document.querySelectorAll('.stl li')].map(l => l.offsetTop); return y.length === 6 && new Set(y).size === 6; })); await p.screenshot({ path: process.argv[2] + '/banque.png' }); await p.click('#bscanp');
-  ok('formule de brisage', await ev(() => { prices.Fo = 10; const v = breaking({ level: 200, lines: [{ key: 'Force', val: 50, min: 50, max: 50 }] }).v; delete prices.Fo; return Math.abs(v - 151 * 10 * 0.98) < 0.01; }));
   await ev(() => { for (const r of ALL) { prices[r.name] = r.w * 60; pdates[r.name] = Date.now(); } });
   for (const n of ['Coiffe du Royalmouth', 'Bâton Cornu', 'Gelano', 'Bague de Corruption', 'Arc Déroutant']) { await p.fill('#bq', n); await p.click(`#blist [data-sel="${n}"]`); } await p.fill('#bq', ''); ok('5 items au maximum', await ev(() => B.sel.length === 5) && await p.locator('#blist input:not([disabled]):not(:checked)').count() === 0);
-  await ev(() => { setRes('Bâton Cornu', 2845, 'main'); drawBanque(); }); await p.fill('[data-coef="Bâton Cornu"]', '900'); await p.keyboard.press('Tab'); ok('gain selon le coefficient', /Au coefficient 900 %, tu (gagnes|perds)/.test(await p.innerText('#bcmp')));
-  await p.selectOption('#srv', 'Draconiros'); ok('coefficients et prix séparés par serveur', await ev(() => !coefs['Bâton Cornu'] && !res['Abrabottes'])); await p.selectOption('#srv', 'Dakal'); ok('retrouvés', await ev(() => coefs['Bâton Cornu'][0] === 900 && res['Abrabottes'][0] === 33400));
+  await ev(() => { setRes('Bâton Cornu', 2845, 'main'); drawBanque(); });
+  await p.selectOption('#srv', 'Draconiros'); ok('prix séparés par serveur', await ev(() => !res['Abrabottes'])); await p.selectOption('#srv', 'Dakal'); ok('retrouvés', await ev(() => res['Abrabottes'][0] === 33400));
   console.log('erreurs', errs); await b.close(); process.exit(errs.length ? 1 : 0); })().catch(e => { console.log('FAIL', e.message.slice(0, 400), e.stack.match(/banque.js:\d+/)?.[0]); process.exit(1); });

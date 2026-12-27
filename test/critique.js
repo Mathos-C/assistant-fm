@@ -19,7 +19,7 @@ const { chromium } = require('playwright'), fs = require('fs'), path = require('
   await p.click('#cap'); await p.click('#goFm'); await p.waitForSelector('#scan:enabled', { timeout: 15000 }); await p.waitForTimeout(300);
   await p.click('#scan'); await p.waitForSelector('#setup:visible', { timeout: 15000 });
   await p.click('[data-goal=beau]'); await p.fill('#budget', '10000'); await p.click('#start'); await p.fill('#gprices [data-p="Pa Pui"]', '500'); await p.click('#go');
-  console.log('conseil :', (await p.textContent('#adv .big')).trim()); await p.waitForTimeout(1500);
+  await p.selectOption('#other', 'Pa Pui'); console.log('conseil :', (await p.textContent('#adv .big')).trim()); await p.waitForTimeout(1500);
   await p.evaluate(() => etat = 'trouble'); await p.waitForTimeout(7000);
   console.log('pendant :', JSON.stringify(await p.innerText('#journal')), '|', await p.textContent('#status'));
   await p.evaluate(() => etat = 'apres'); await p.waitForTimeout(6000);

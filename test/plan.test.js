@@ -2,10 +2,10 @@ const t = require('node:test'), A = require('node:assert'); globalThis.Engine = 
 const L = (v, r = {}) => [['Vitalité', 41, 50], ['Puissance', 16, 20], ['Dommages Terre', 7, 10], ['Dommages Eau', 7, 10], ['Dommages Air', 7, 10]].map(([key, min, max], i) => ({ key, min, max, val: v[i] ?? max, target: max, role: r[key] || 'garder' }));
 const prices = Object.fromEntries(Object.values(STATS).flatMap(s => s.runes.map(([n, a]) => [n, a * s.w * 100])));
 t('simulation : un item presque fini coûte moins cher qu\'un mauvais jet', () => { const g = v => P.simulate({ goal: 'beau', level: 60, reliquat: 0, lines: L(v) }, { prices }); const a = g([48, 19, 10, 10, 9]), b = g([41, 16, 7, 7, 7]); console.log('presque fini', Math.round(a.cost), a.ok, '| mauvais jet', Math.round(b.cost), b.ok); A.ok(a.cost < b.cost); A.equal(P.simulate({ goal: 'beau', level: 60, reliquat: 0, lines: L([]) }, { prices }).cost, 0); });
-t('tes résultats remplacent peu à peu les estimations', () => { A.equal(P.learn().rates.bonne, 0.88); const r = P.learn({ bonne: { ok: 100, n: 200 } }).rates.bonne; A.ok(r > 0.5 && r < 0.56); });
-t('exos comptés à part des runes normales, critiques apprises', () => {
-  const x = (max, poids, res) => ({ max, poids, res }), L = P.learn({ faible: { ok: 10, n: 60 }, loterie: { ok: 0, n: 30 } }, [...Array(40).fill(x(0, 5, 'EC')), ...Array(30).fill(x(0, 100, 'EC')), ...Array(10).fill(x(50, 1, 'SC')), ...Array(30).fill(x(50, 1, 'SN'))]);
-  A.deepEqual(L.nat.faible, { ok: 10, n: 20 }); A.deepEqual(L.exo.petit, { ok: 0, n: 40 }); A.deepEqual(L.exo.gros, { ok: 0, n: 30 }); A.ok(L.rates.crit > 0.3 && L.rates.crit < 0.45); A.ok(L.rates.exo.petit < 0.06); A.equal(L.n, 90);
+t('tes résultats corrigent la formule, sans s\'emballer', () => {
+  A.equal(P.learn([]).fix.bonne.ok, 1); const x = (res, val = 10) => ({ rune: 'Fo', poids: 1, val, max: 50, poidsItem: 100, poidsMax: 300, niveau: 100, res }), L = P.learn([...Array(100).fill(x('EC')), ...Array(100).fill(x('SN'))]);
+  A.equal(L.zones.bonne.n, 200); A.equal(L.n, 200); A.ok(L.fix.bonne.ok > 0.5 && L.fix.bonne.ok < 0.65, L.fix.bonne.ok); A.ok(L.fix.bonne.sc < 0.25); A.equal(L.fix.faible.ok, 1); A.ok(P.learn(Array(3).fill(x('EC'))).fix.bonne.ok > 0.9);
+  const e = P.learn([{ rune: 'Ga Pa', poids: 100, val: 0, max: 0, res: 'EC', poidsItem: 200, poidsMax: 200, niveau: 200 }]); A.equal(e.zones.loterie.n, 1);
 });
 t('habitudes : prix obtenus et coûts réels', () => {
   const h = (sold, est, spent, c, done = true) => ({ status: 'vendu', sold, est, spent, prev: { c }, done }), a = P.habits([h(80, 100, 150, 100), h(90, 100, 130, 100), h(70, 100, 900, 100, false)]);

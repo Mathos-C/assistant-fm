@@ -23,12 +23,12 @@ const { chromium } = require('playwright'), fs = require('fs'), path = require('
   await step('résultat détecté', async () => { await p.evaluate(() => shot = 1); await p.waitForFunction(() => document.querySelector('#journal .jr'), null, { timeout: 25000 }); });
   console.log(await p.innerText('#adv')); console.log(await p.innerText('#state')); console.log(await p.innerText('#journal'));
   await step('limite atteinte puis continuer', async () => {
-    await p.click('#edit'); await p.waitForTimeout(100); await p.fill('#budget', '100'); await p.click('#start'); await p.fill('#gprices [data-p="Pa Pui"]', '500'); await p.keyboard.press('Tab'); await p.click('#go');
+    await p.click('#edit'); await p.waitForTimeout(100); await p.fill('#budget', '100'); await p.click('#start'); for (const i of await p.locator('#gprices [data-p]').all()) await i.fill('500'); await p.keyboard.press('Tab'); await p.click('#go');
     if (!/Limite atteinte/.test(await p.innerText('#adv'))) throw Error('pas de limite'); await p.screenshot({ path: out + '/3.png' });
-    await p.click('[data-act=plus]'); if (!/Prochaine rune/.test(await p.innerText('#adv'))) throw Error('+ insuffisant'); await p.click('#edit'); await p.fill('#budget', '100'); await p.click('#start'); await p.click('#go'); await p.click('[data-act=libre]'); if (!/aucune/.test(await p.innerText('#adv')) || !/Prochaine rune/.test(await p.innerText('#adv'))) throw Error('pas de reprise');
+    await p.click('[data-act=plus]'); if (!/Prochaine rune/.test(await p.innerText('#adv'))) throw Error('+ insuffisant'); await p.click('#edit'); await p.fill('#budget', '100'); await p.click('#start'); if (await p.isVisible('#go')) await p.click('#go'); await p.click('[data-act=libre]'); if (!/aucune/.test(await p.innerText('#adv')) || !/Prochaine rune/.test(await p.innerText('#adv'))) throw Error('pas de reprise');
   });
   await step('marché', async () => { await p.fill('#market', '9000'); await p.keyboard.press('Tab'); console.log((await p.innerText('#profit')).replace(/\n/g, ' ')); });
-  await p.click('#edit'); await p.screenshot({ path: out + '/1.png' }); await p.click('#start'); await p.screenshot({ path: out + '/gate.png' }); await p.click('#go');
+  await p.click('#edit'); await p.screenshot({ path: out + '/1.png' }); await p.click('#start'); await p.screenshot({ path: out + '/gate.png' }); if (await p.isVisible('#go')) await p.click('#go');
   console.log('PiP', await p.evaluate(() => 'documentPictureInPicture' in window)); await p.screenshot({ path: out + '/2.png', fullPage: true });
   await step('bilan et historique', async () => { await p.click('#end'); await p.fill('#bsold', '30000'); await p.keyboard.press('Tab'); await p.click('#bilan [data-tab=dash]'); const t = await p.innerText('#kpis'); if (!/\+24.400/.test(t)) throw Error(t); });
   console.log('erreurs', errs); await b.close(); process.exit(errs.length ? 1 : 0);

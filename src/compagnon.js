@@ -1,7 +1,7 @@
 // ---------- Compagnon de FM : plans au départ, question quand l'item est presque prêt, conseil d'argent à chaque rune ----------
 const about = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 1); return fmt(Math.round(n / p) * p); }; // deux chiffres suffisent pour une estimation
 const chance10 = p => p >= 0.95 ? 'très probable' : p >= 0.05 ? `environ ${Math.max(1, Math.round(p * 10))} fois sur 10` : 'très rare';
-const trust = () => { const n = Plan.learn(stats, tries).n; return n >= 100 ? `Basé sur tes ${fmt(n)} runes.` : n ? `Basé sur tes ${n} runes et sur des estimations : plus tu forgemages, plus c'est juste.` : 'Les chances sont des estimations. Tes propres runes les corrigeront peu à peu.'; };
+const trust = () => { const n = Plan.learn(tries).n; return n >= 100 ? `Basé sur la formule de DoFocus et tes ${fmt(n)} runes.` : n ? `Basé sur la formule de DoFocus, corrigée par tes ${n} runes.` : 'Basé sur la formule de DoFocus (225 896 clics filmés). Tes propres runes la corrigeront peu à peu.'; };
 // Prix de vente estimé d'un jet, d'après les offres relevées. Même jet, même réponse : gardé en mémoire.
 function valuer(name) {
   const memo = new Map(), n = canon(name || ''); if (!marche[n]) return () => null;
@@ -11,7 +11,7 @@ function valuer(name) {
 // Simulation en arrière-plan, par tranches de 8 ms, pour ne pas gêner la lecture de l'écran.
 const thinking = {};
 function think(key, jobs, done, ms = 260) {
-  const me = thinking[key] = {}; let i = 0, spent = 0; const { rates } = Plan.learn(stats, tries), R = jobs.map(j => Plan.runner(j.s, { prices, rates, ...j.opt }));
+  const me = thinking[key] = {}; let i = 0, spent = 0; const { fix } = Plan.learn(tries), R = jobs.map(j => Plan.runner(j.s, { prices, fix, ...j.opt }));
   const slice = () => { if (thinking[key] !== me) return; const t = performance.now(); while (performance.now() - t < 8) R[i++ % R.length].step(); spent += performance.now() - t; if ((spent < ms || i < R.length * 12) && i < R.length * 80) setTimeout(slice, 4); else done(R.map(r => r.result())); };
   setTimeout(slice, 0);
 }
@@ -20,7 +20,7 @@ function think(key, jobs, done, ms = 260) {
 let plans = [], plansFor = '';
 function stratsOf(name) {
   const n = canon(name || ''), m = marche[n], tpl = tplOf(n); if (!m || !tpl.length) return [];
-  return Market.assess({ name: n, tpl, prices, rules: regles, offers: m.o.map(([price, lot, j]) => ({ price, lot, unit: price / lot, jet: j.map(([k, val]) => ({ key: statKeys[k], val })) })), sales: m.d == null ? null : { median: m.m, sold: m.d * 30, days: 30 } }).strats.sort((a, b) => b.room - a.room);
+  return Market.assess({ name: n, tpl, prices, rules: regles, fix: Plan.learn(tries).fix, offers: m.o.map(([price, lot, j]) => ({ price, lot, unit: price / lot, jet: j.map(([k, val]) => ({ key: statKeys[k], val })) })), sales: m.d == null ? null : { median: m.m, sold: m.d * 30, days: 30 } }).strats.sort((a, b) => b.room - a.room);
 }
 function makePlans() {
   if (!S || S.started) { plans = []; return drawPlans(); }

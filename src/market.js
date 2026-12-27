@@ -60,10 +60,23 @@ const Market = (() => {
     }
     return { min: Math.round(min), spend: Math.round(min * (1.5 + 3 * d)), missing };
   }
+  // Coût et réussite d'après la simulation de la FM (plan.js), gardés en mémoire : même jet, même réponse.
+  const played = new Map();
+  function forge(jet, tpl, goals, { prices, fix, level, cap, value, mark }) {
+    if (typeof Plan === 'undefined') return null; const u = pricesMark(prices), id = JSON.stringify([jet.map(j => [j.key, j.val]), goals, level, Math.round(cap / 1000), u, mark, fix && Object.values(fix).map(f => [Math.round(f.ok * 20), Math.round(f.sc * 10)])]);
+    if (!played.has(id)) { if (played.size > 400) played.clear(); const G = Object.fromEntries(goals), lines = tpl.map(t => ({ ...t, val: jet.find(j => j.key === t.key)?.val ?? 0, target: G[t.key] ?? t.max, role: t.max > 0 ? 'garder' : 'ignore' })), r = Plan.simulate({ goal: 'beau', lines, level, reliquat: 0, style: 'prudent' }, { prices, cap, value, runes: 160, ...(fix ? { fix } : {}) }, 14); played.set(id, r); }
+    return played.get(id);
+  }
+  const pricesMark = p => { let t = 0; for (const k in p) t = (t * 31 + p[k] * k.length) % 1e9; return t; };
   // Compare chaque exemplaire lu : achat + runes, face au prix de vente visé. Le plus gros bénéfice d'abord.
-  function rankOffers({ plain, offers, tpl, target, prices, d }) {
-    const goals = tpl.map(t => [t.key, Math.ceil(t.min + (t.max - t.min) * 0.85)]);
-    const list = plain.filter(o => o.unit < target).map(o => { const c = climb(o.jet, goals, prices, d), total = o.unit + c.spend, gain = Math.round(target * Engine.TAX - total); return { ref: o.ref, unit: o.unit, q: o.q, ...c, total, gain, margin: gain / total }; });
+  function rankOffers({ plain, offers, tpl, target, part = 0.85, prices, d, fix, level }) {
+    const G = Engine.aim(tpl, part), goals = tpl.filter(t => t.max > 0).map(t => [t.key, G[t.key] ?? t.max]), sorted = [...plain].sort((a, b) => a.unit - b.unit), mark = sorted.map(o => o.unit + ':' + Math.round(o.q * 50)).join(); let n = 0;
+    // Même un essai raté vaut quelque chose : le prix de l'offre la moins chère au jet au moins aussi bon.
+    const value = lines => { const q = quality(lines.filter(l => l.val), tpl).q; return Math.min(target, sorted.find(o => o.q >= q - 0.02)?.unit ?? target); };
+    const list = [...plain].filter(o => o.unit < target).sort((a, b) => a.unit - b.unit).map(o => {
+      const c = climb(o.jet, goals, prices, d), r = c.missing.length || n++ >= 25 ? null : forge(o.jet, tpl, goals, { prices, fix, level, cap: target - o.unit, value, mark });
+      const spend = r ? Math.round(r.mean) : c.spend, ok = r ? r.ok : null, total = o.unit + spend, gain = Math.round(r?.net != null ? r.net - o.unit : target * Engine.TAX - total); return { ref: o.ref, unit: o.unit, q: o.q, ...c, spend, ok, total, gain, margin: gain / total };
+    });
     const full = list.filter(x => !x.missing.length).sort((a, b) => b.gain - a.gain || a.unit - b.unit), best = full[0] || null;
     // Une offre non survolée peut encore gagner si son prix seul laisse mieux, avec un jet parfait.
     return { full, best, missing: [...new Set(list.flatMap(x => x.missing))], unread: best ? offers.filter(o => !o.jet && target * Engine.TAX - o.unit > best.gain).length : 0 };
@@ -104,7 +117,7 @@ const Market = (() => {
     const nice = all.filter(o => !o.group && o.q >= 0.7).sort((a, b) => a.unit - b.unit); if (!nice.length) return { ...base, near: [] };
     return { ...base, trust: 'Faible', near: nice.slice(0, 3), quick: nice[0].unit, slow: Math.round(nice[nice.length >> 1].unit * 1.5), why: `Aucune version « ${label} » en vente parmi les offres lues : le prix d'un bon jet sans over ni exo sert de minimum.` };
   }
-  function jetVerdict({ rules = { ventes: 10, marge: 20 }, name, tpl, offers: all = [], sales, prices = {} }) {
+  function jetVerdict({ rules = { ventes: 10, marge: 20 }, name, tpl, offers: all = [], sales, prices = {}, fix }) {
     // On FM un exemplaire à la fois : les lots ne servent de référence qu'à défaut d'offre à l'unité.
     const singles = all.filter(o => o.lot === 1), lots = all.filter(o => o.lot > 1), offers = singles.length ? singles : all;
     const todo = [], notes = [];
@@ -124,13 +137,14 @@ const Market = (() => {
     const plain = rated.filter(o => !o.special.length), good = plain.filter(o => o.q >= 0.85);
     if (!tpl.some(t => t.max > t.min)) return { ...base, level: 'no', title: 'Rien à améliorer', why: 'Toutes ses stats sont fixes : seul un over ou un exo changerait sa valeur.' };
     if (!good.length) return { ...base, level: 'wait', title: 'Aucun beau jet lu', why: 'Survole aussi les offres plus chères. S\'il n\'y a vraiment aucun beau jet en vente, le prix à viser est inconnu : teste avec un seul exemplaire.' };
-    const target = Math.min(...good.map(o => o.unit)), n0 = n => Math.round(n).toLocaleString('fr-FR');
+    // L'offre qui sert de prix : on vise son jet, pas moins, sinon on revendrait un jet moyen au prix d'un beau.
+    const model = good.reduce((x, y) => y.unit < x.unit || y.unit === x.unit && y.q < x.q ? y : x), target = model.unit, part = Math.min(1, model.q), n0 = n => Math.round(n).toLocaleString('fr-FR');
     if (target <= floor * 1.15) return { ...base, target, level: 'no', title: 'Ne le FM pas pour le jet', why: 'Un beau jet se vend presque au même prix que le moins cher. Tu paierais des runes pour rien. Seul un over ou un exo pourrait rapporter plus.' };
     if (target * Engine.TAX <= floor) return { ...base, target, level: 'no', title: 'À éviter', why: 'Après la taxe, il ne reste rien pour payer les runes.' };
     const item = Engine.identify(tpl, name), diff = Engine.difficulty(tpl, item?.level); notes.push(`Difficulté ${diff.label.toLowerCase()} : ${diff.why.join(', ')}.`);
-    const rank = rankOffers({ plain, offers, tpl, target, prices, d: diff.d }), best = rank.best;
+    const rank = rankOffers({ plain, offers, tpl, target, part, prices, d: diff.d, fix, level: item?.level }), best = rank.best;
     if (!best) return { ...base, diff, target, rank, budget: Math.floor((target * Engine.TAX - floor) * 0.7), buy: floor, minCost: null, margin: null, gain: null, level: 'maybe', title: 'Possible, à chiffrer', why: 'L\'écart de prix est là, mais il manque des prix de runes pour comparer les exemplaires.' };
-    const { margin, gain } = best, pc = Math.round(margin * 100), out = { ...base, diff, target, rank, margin, gain, spend: best.spend, budget: Math.max(0, Math.floor((target * Engine.TAX - best.unit) * 0.7)), buy: best.unit, minCost: best.min };
+    const { margin, gain } = best, pc = Math.round(margin * 100), out = { ...base, diff, target, part, rank, margin, gain, spend: best.spend, budget: Math.max(0, Math.floor((target * Engine.TAX - best.unit) * 0.7)), buy: best.unit, minCost: best.min };
     if (gain < 0) return { ...out, level: 'no', title: 'Trop cher en runes', why: 'Même avec le meilleur exemplaire, les runes et les échecs probables mangeraient le bénéfice.' };
     if (margin * 100 < rules.marge) return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Avec l'exemplaire à ${n0(best.unit)}, marge estimée à ${pc} % en comptant les échecs probables, sous les ${rules.marge} % visés.` };
     if (diff.label === 'Difficile') return { ...out, level: 'maybe', title: 'Rentable mais risqué', why: `Avec l'exemplaire à ${n0(best.unit)}, marge estimée à ${pc} %, mais cet item est difficile à FM.` };

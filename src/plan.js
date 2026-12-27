@@ -1,19 +1,22 @@
 // Le compagnon : joue la suite de la FM en simulation pour estimer coût, réussite et bénéfice.
-// Les chances de départ sont des estimations ; tes propres résultats les remplacent peu à peu.
+// Les chances viennent de la formule du moteur ; tes propres résultats la corrigent peu à peu.
 if (typeof module !== 'undefined') { globalThis.Engine ||= require('./engine.js'); }
 const Plan = (() => {
   const W = k => STATS[k].w, HEAVY = 30;
-  // Part de runes qui passent, par niveau de chance annoncé, puis part de critiques parmi celles qui passent.
-  // Chaque estimation compte comme quelques essais fictifs : tes vrais essais prennent peu à peu le dessus.
-  const PRIOR = { bonne: 0.88, moyenne: 0.7, faible: 0.44 }, PSEUDO = 25, CRIT = 0.62;
-  const EXO = { petit: [0.12, 25, w => w < 10], moyen: [0.04, 50, w => w >= 10 && w < 50], gros: [0.01, 200, w => w >= 50] };
-  const mix = (p, k, s) => (s.ok + p * k) / (s.n + k), exoKind = w => Object.keys(EXO).find(k => EXO[k][2](w));
-  // stats : réussites par niveau. tries : détail de chaque rune. Les exos (max à 0) sont comptés à part.
-  function learn(stats = {}, tries = []) {
-    const nat = Object.fromEntries(Object.keys(PRIOR).map(k => [k, { ok: stats[k]?.ok || 0, n: stats[k]?.n || 0 }])), exo = Object.fromEntries(Object.keys(EXO).map(k => [k, { ok: 0, n: 0 }])), crit = { ok: 0, n: 0 };
-    for (const t of tries) { const ok = t.res !== 'EC'; if ((t.max || 0) <= 0) { const e = exo[exoKind(t.poids)]; e.n++; if (ok) e.ok++; if (t.poids < 50 && nat.faible.n > 0) { nat.faible.n--; if (ok && nat.faible.ok > 0) nat.faible.ok--; } } else if (ok) { crit.n++; if (t.res === 'SC') crit.ok++; } }
-    return { nat, exo, crit, rates: { ...Object.fromEntries(Object.entries(PRIOR).map(([k, p]) => [k, mix(p, PSEUDO, nat[k])])), crit: mix(CRIT, PSEUDO, crit), exo: Object.fromEntries(Object.entries(EXO).map(([k, [p, n]]) => [k, mix(p, n, exo[k])])) }, n: [...Object.values(nat), ...Object.values(exo)].reduce((a, s) => a + s.n, 0) };
+  // La formule est-elle juste chez toi ? Pour chaque essai noté, on compare ce qu'elle prévoyait à ce qui est arrivé.
+  // K essais fictifs « comme prévu » évitent de tout changer après trois coups de malchance.
+  const ZONES = ['bonne', 'moyenne', 'faible', 'loterie'], K = 40, AMT = Object.fromEntries(Object.values(STATS).flatMap(s => s.runes.map(([n, a]) => [n, [a, s.w]])));
+  function forecast(t) {
+    const r = AMT[t.rune]; if (!r || t.val == null) return null; const [a, p] = r, max = Math.max(0, t.max || 0), full = (t.poidsMax || 0) - max * p, q = full > 0 ? Math.min(1, Math.max(0, (t.poidsItem || 0) - Math.max(0, t.val) * p) / full) : 0;
+    const c = Engine.formula({ v: t.val, max, a, p, level: t.niveau, q }); return { ...c, z: Engine.zone(c, max, p) };
   }
+  function learn(tries = []) {
+    const zones = Object.fromEntries(ZONES.map(z => [z, { n: 0, ok: 0, sc: 0, pok: 0, psc: 0 }]));
+    for (const t of tries) { const f = forecast(t); if (!f) continue; const s = zones[f.z]; s.n++; s.pok += f.sc + f.sn; s.psc += f.sc; if (t.res !== 'EC') s.ok++; if (t.res === 'SC') s.sc++; }
+    const fix = (got, want, n) => { const m = n ? want / n : 1; return m ? (got + K * m) / (want + K * m) : 1; };
+    return { zones, fix: Object.fromEntries(ZONES.map(z => { const s = zones[z]; return [z, { sc: fix(s.sc, s.psc, s.n), ok: fix(s.ok, s.pok, s.n) }]; })), n: Object.values(zones).reduce((a, s) => a + s.n, 0) };
+  }
+  const adjust = (c, f) => { const ok = Math.min(0.98, (c.sc + c.sn) * f.ok); return { sc: Math.min(ok, c.sc * f.sc), ok }; };
   // Prix conseillé contre prix vraiment obtenu, et runes prévues contre runes dépensées. h = historique.
   const median = a => { const s = [...a].sort((x, y) => x - y), i = s.length >> 1; return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
   function habits(hist) {
@@ -22,12 +25,15 @@ const Plan = (() => {
   }
 
   // Une rune posée : critique (rien ne tombe), passée (le poids se paie ailleurs) ou échec.
-  function cast(s, l, rune, rates, R) {
-    const p = (l.max || 0) <= 0 ? rates.exo[exoKind(rune.w)] : rates[Engine.odds(s.lines, l, rune, s.level).level] ?? 0.44, x = R();
-    if (x < p) l.val += rune.amt; if (x < p * rates.crit) return;
-    let d = rune.w - s.reliquat; if (d <= 1e-6) { s.reliquat = -d; return; }
+  function cast(s, l, rune, fix, R) {
+    const o = Engine.odds(s.lines, l, rune, s.level), c = adjust(o, fix[o.level]), x = R(), w = l.val < 0 ? rune.w / 2 : rune.w;
+    if (x < c.ok) l.val += rune.amt; if (x < c.sc) return;
+    let d = w - s.reliquat; if (d <= 1e-6) { s.reliquat = -d; return; }
     while (d > 1e-6) {
-      let c = s.lines.filter(y => y !== l && y.val > Math.max(0, y.max || 0)); if (!c.length) c = s.lines.filter(y => y !== l && y.val > 0); if (!c.length) break;
+      let c = s.lines.filter(y => y !== l && y.val > Math.max(0, y.max || 0)); // les overs et exos tombent en premier
+      // Une grosse stat (PA, PM…) saute rarement : 0,5 % avec une rune de poids 1, 4 % avec une rune de poids 20.
+      if (!c.length) { const big = s.lines.filter(y => y !== l && y.val > 0 && W(y.key) >= HEAVY), small = s.lines.filter(y => y !== l && y.val > 0 && W(y.key) < HEAVY); c = big.length && (!small.length || R() < 0.005 + 0.00184 * (rune.w - 1)) ? big : small; }
+      if (!c.length) break;
       const y = c[R() * c.length | 0], n = Math.min(y.val, Math.ceil(d / W(y.key))); y.val -= n; d -= n * W(y.key);
     }
     s.reliquat = Math.max(0, Math.round(-d * 100) / 100);
@@ -42,15 +48,15 @@ const Plan = (() => {
     for (let i = 0; i < o.runes; i++) {
       const a = Engine.next(s); if (a.kind !== 'rune' || a.bonus) return { ok: a.kind === 'done' || !!a.bonus, cost, lines: s.lines, n: i };
       let l = s.lines.find(l => l.key === a.line); if (!l) s.lines.push(l = { key: a.line, val: 0, min: 0, max: 0, target: 1, role: 'garder' });
-      cost += o.price.of(a.rune); cast(s, l, a.rune, o.rates, R); if (cost > o.cap) return { ok: false, cost, lines: s.lines, n: i + 1 };
+      cost += o.price.of(a.rune); cast(s, l, a.rune, o.fix, R); if (cost > o.cap) return { ok: false, cost, lines: s.lines, n: i + 1 };
     }
     return { ok: false, cost, lines: s.lines, n: o.runes };
   }
   const rng = () => { let x = 20011; return () => (x = x * 48271 % 2147483647) / 2147483647; };
   // Simulation par petits morceaux : la page et la lecture de l'écran gardent la main.
   // value(lignes, réussi) → prix de vente estimé, ou null s'il est inconnu.
-  function runner(s, { prices = {}, stats = {}, tries = [], rates = learn(stats, tries).rates, value = () => null, cap = Infinity, runes = 400 } = {}) {
-    const R = rng(), o = { rates, price: pricer(prices), cap, runes }, out = [];
+  function runner(s, { prices = {}, tries = [], fix = learn(tries).fix, value = () => null, cap = Infinity, runes = 400 } = {}) {
+    const R = rng(), o = { fix, price: pricer(prices), cap, runes }, out = [];
     return { step() { const r = once(s, o, R); r.value = value(r.lines, r.ok); out.push(r); }, n: () => out.length, result() {
       const N = out.length, c = out.map(r => r.cost).sort((a, b) => a - b), mean = f => out.reduce((t, r) => t + f(r), 0) / N, known = out.every(r => r.value != null);
       return { n: N, ok: mean(r => r.ok ? 1 : 0), cost: c[N >> 1], mean: mean(r => r.cost), high: c[Math.floor(N * 0.8)], runes: mean(r => r.n), net: known ? mean(r => r.value * Engine.TAX - r.cost) : null, missing: o.price.missing(), noPrice: o.price.none };
@@ -94,6 +100,6 @@ const Plan = (() => {
     }
     return out;
   }
-  return { PRIOR, EXO, CRIT, exoKind, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
+  return { ZONES, forecast, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
 })();
 if (typeof module !== 'undefined') module.exports = Plan;
