@@ -8,7 +8,7 @@ const Plan = (() => {
   const ZONES = ['bonne', 'moyenne', 'faible', 'loterie'], K = 40, AMT = Object.fromEntries(Object.values(STATS).flatMap(s => s.runes.map(([n, a]) => [n, [a, s.w]])));
   function forecast(t) {
     const r = AMT[t.rune]; if (!r || t.val == null) return null; const [a, p] = r, max = Math.max(0, t.max || 0), full = (t.poidsMax || 0) - max * p, q = full > 0 ? Math.min(1, Math.max(0, (t.poidsItem || 0) - Math.max(0, t.val) * p) / full) : 0;
-    const c = Engine.formula({ v: t.val, max, a, p, level: t.niveau, q }); return { ...c, z: Engine.zone(c, max, p) };
+    const c = Engine.formula({ v: t.val, min: Math.min(t.min || 0, max), max, a, p, level: t.niveau, q, unique: t.rune === 'Chasse' }); return { ...c, z: Engine.zone(c, max, p) };
   }
   function learn(tries = []) {
     const zones = Object.fromEntries(ZONES.map(z => [z, { n: 0, ok: 0, sc: 0, pok: 0, psc: 0 }]));
@@ -24,19 +24,25 @@ const Plan = (() => {
     const s = sale.length ? median(sale) : null; return { sale: s, nSale: sale.length, cost: cost.length ? median(cost) : null, nCost: cost.length, factor: s == null ? 1 : Math.max(0.5, Math.min(1.3, (s * sale.length + 3) / (sale.length + 3))) };
   }
 
-  // Une rune posée : critique (rien ne tombe), passée (le poids se paie ailleurs) ou échec.
+  // Une rune posée : critique (rien ne tombe), passée (le poids se paie ailleurs) ou échec. Ordre des pertes d'après DoFocus :
+  // les overs et exos d'abord, même s'il reste du reliquat, puis le reliquat, puis les autres lignes.
+  const natural = l => (l.max || 0) > 0 || (l.min || 0) < 0, hit = x => Math.min(1, 0.75 * Math.max(0, x) ** 0.85);
   function cast(s, l, rune, fix, R) {
-    const o = Engine.odds(s.lines, l, rune, s.level), c = adjust(o, fix[o.level]), x = R(), w = l.val < 0 ? rune.w / 2 : rune.w;
-    if (x < c.ok) l.val += rune.amt; if (x < c.sc) return;
-    let d = w - s.reliquat; if (d <= 1e-6) { s.reliquat = -d; return; }
-    while (d > 1e-6) {
-      let c = s.lines.filter(y => y !== l && y.val > Math.max(0, y.max || 0)); // les overs et exos tombent en premier
-      // Une grosse stat (PA, PM…) saute rarement : 0,5 % avec une rune de poids 1, 4 % avec une rune de poids 20.
-      if (!c.length) { const big = s.lines.filter(y => y !== l && y.val > 0 && W(y.key) >= HEAVY), small = s.lines.filter(y => y !== l && y.val > 0 && W(y.key) < HEAVY); c = big.length && (!small.length || R() < 0.005 + 0.00184 * (rune.w - 1)) ? big : small; }
-      if (!c.length) break;
-      const y = c[R() * c.length | 0], n = Math.min(y.val, Math.ceil(d / W(y.key))); y.val -= n; d -= n * W(y.key);
+    const o = Engine.odds(s.lines, l, rune, s.level), c = adjust(o, fix[o.level]), x = R(), ok = x < c.ok; if (ok) l.val += rune.amt; if (x < c.sc) return;
+    let d = l.val + (ok ? 0 : rune.amt) < 0 ? rune.w / 2 : rune.w; const top = y => natural(y) ? Math.max(0, y.max) : 0, extra = y => y.val > top(y);
+    const chip = (y, k) => { const w = W(y.key); if (R() >= hit(d / w) * k) return; const n = Math.min(y.val, Math.max(1, Math.ceil(d / w - 1e-9))); y.val -= n; d -= n * w; };
+    for (const y of s.lines.filter(y => y !== l && extra(y)).sort(() => R() - 0.5)) { if (d <= 1e-9) break; chip(y, 1); }
+    if (d > 0) { const u = Math.min(s.reliquat, d); s.reliquat -= u; d -= u; }
+    if (d > 1e-9 && !ok && extra(l)) chip(l, 1 / 3);
+    while (d > 1e-9) {
+      const C = s.lines.filter(y => (y !== l || !ok) && natural(y) && y.val > 0); if (!C.length) break;
+      // Plus la stat est lourde par rapport au poids à payer, plus elle est épargnée : un PA saute rarement.
+      const p = C.map(y => Math.min(1, d / W(y.key)) * (y === l ? 1 / 60 : 1)); let r = R() * p.reduce((a, b) => a + b, 0), i = 0; while (i < C.length - 1 && (r -= p[i]) >= 0) i++;
+      const y = C[i], w = W(y.key), most = Math.min(y.val, Math.max(1, Math.ceil(d / w - 1e-9))); let n = most === 1 ? 1 : 1 + Math.floor(R() * most);
+      if (w < 1 && n === most && y.val > n && R() < 0.29) n++; // la Vitalité perd parfois un point de trop
+      y.val -= n; d -= n * w;
     }
-    s.reliquat = Math.max(0, Math.round(-d * 100) / 100);
+    if (d < 0) s.reliquat -= d; s.reliquat = Math.min(100, Math.max(0, Math.round(s.reliquat * 100) / 100));
   }
   // Prix manquant : prix moyen au poids des runes connues, pour rester comparable.
   function pricer(prices) {
@@ -84,7 +90,7 @@ const Plan = (() => {
   const MAIN = ['Vitalité', 'Force', 'Intelligence', 'Chance', 'Agilité', 'Puissance'];
   // Plans possibles pour cet item. strats : versions over/exo vues en vente (Market.assess).
   function candidates({ lines, level }, strats = []) {
-    const raw = lines.filter(l => l.max > 0 || l.min < 0 || l.val), mk = (goal, x = {}) => ({ goal, lines: Engine.defaults(raw, goal, level), specs: undefined, style: 'prudent', ...x }), out = [], f = n => Math.round(n).toLocaleString('fr-FR');
+    const raw = lines.filter(l => l.max > 0 || l.min < 0 || l.val), mk = (goal, x = {}) => ({ goal, lines: Engine.defaults(raw, goal, level), specs: undefined, style: 'auto', ...x }), out = [], f = n => Math.round(n).toLocaleString('fr-FR');
     const real = raw.filter(l => l.max > l.min), heavy = raw.some(l => l.max > 0 && W(l.key) >= HEAVY), d = Engine.difficulty(raw.map(l => ({ ...l, role: 'garder' })), level);
     if (real.length) { out.push({ id: 'revente', name: 'Revente rapide', why: 'Un jet correct sans payer les derniers points, les plus chers.', ...mk('revente') }); out.push({ id: 'beau', name: 'Beau jet', why: d.label === 'Difficile' ? 'Le maximum partout. Sur cet item, c\'est difficile : beaucoup de runes et de patience.' : 'Le maximum sur toutes les stats. L\'item s\'y prête.', ...mk('beau') }); }
     const drop = (keep, n) => { const c = raw.filter(l => l.max > 0 && !keep.includes(l.key) && W(l.key) < HEAVY && minor(l.key) < 99).sort((a, b) => minor(a.key) - minor(b.key)).slice(0, n).map(l => l.key); return c; };
@@ -100,6 +106,6 @@ const Plan = (() => {
     }
     return out;
   }
-  return { ZONES, forecast, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
+  return { cast, ZONES, forecast, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
 })();
 if (typeof module !== 'undefined') module.exports = Plan;

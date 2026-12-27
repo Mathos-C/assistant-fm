@@ -1,5 +1,5 @@
 // Règles de forgemagie et choix de la prochaine rune. Aucune dépendance à l'écran.
-// Règles : tutos de Kekax et d'Huz ; poids : DofusDB. Chances : formule retrouvée par DoFocus sur 225 896 clics filmés.
+// Règles : tutos de Kekax et d'Huz ; poids : DofusDB. Chances et pertes : règles retrouvées par DoFocus (dofocus.fr) sur 225 896 clics filmés.
 // Ankama n'a rien confirmé : tes propres essais la corrigent (plan.js).
 if (typeof module !== 'undefined') { globalThis.STATS = require('./data.js').STATS; globalThis.ITEMS = require('./items.js').ITEMS; }
 const Engine = (() => {
@@ -13,19 +13,24 @@ const Engine = (() => {
   const isOver = l => l.val > Math.max(0, l.max || 0);
 
   // Chances d'une rune. Tout part d'une « difficulté » : critique = (100 − difficulté) / 2, jamais sous 2 %.
-  // v : valeur, max : maximum naturel, a : gain de la rune, p : poids d'un point, q : état des autres lignes (0 à 1).
-  function formula({ v, max, a, p, level, q = 0, exo = false }) {
-    const w = a * p, over = (v + a - Math.max(0, max)) * p; if (max <= 0 && p >= 20) return { D: 100, sc: 0.01, sn: 0, over }; // gros exo : 1 %, et pas de succès neutre
-    let D = 5; if (over > 0) D += 65 + 4 * over; else if (v + a >= max * 0.8) D += 45; // le palier des 80 %, puis l'over
-    D += 12 * Math.max(0, v * p / w - 14); // rune trop petite pour la ligne
-    if ((level || 200) < 170) D -= 20;
-    const g = exo ? 1 : q; D += 60 * Math.pow(Math.max(0, Math.min(1, (g - 0.7) / 0.3)), 2); // item presque parfait, ou déjà exo PA, PM, PO
-    // Succès neutre : 50 % le plus souvent. En gros over, il baisse (deux échecs sur trois à 15 de poids) : la pente est mon estimation.
-    D = Math.max(5, D); return { D, sc: Math.max(0.02, (100 - D) / 200), sn: over > 0 ? Math.max(0.12, Math.min(0.5, 0.5 - 0.025 * (over - 7.5))) : 0.5, over };
+  // v : valeur, min, max : fourchette naturelle, a : gain de la rune, p : poids d'un point, q : état des autres lignes (0 à 1).
+  const TRIO = new Set([51, 90, 100]); // poids de la PO, du PM et du PA
+  function formula({ v, min = 0, max, a, p, level, q = 0, exo = false, unique = false }) {
+    const w = a * p, lv = level || 200, pct = (sc, sn, x = {}) => ({ D: 100, over: 0, sc: sc / 100, sn: sn / 100, ...x });
+    if (max <= 0 && min >= 0) { // exo : tout dépend du poids total ajouté
+      const t = (v + a) * p; if (unique) return pct(1, 34, { over: t }); if (TRIO.has(p)) return pct(1.5, 0, { over: t });
+      let i = t <= 2 ? 57 : t <= 15 ? 57 - (t - 2) * 38 / 13 : t < 25 ? 19 - (t - 15) * 1.9 : 0; if (lv < 100 && t <= 50) i = Math.max(i, 8 - 5 * (t - 25) / 25); if (i <= 0) return pct(1, 0, { over: t });
+      const o = i / (100 - i) * Math.exp(1.2 * (0.85 - q)), all = Math.max(1, 100 * o / (1 + o)), sc = Math.max(1, 0.077 * all); return pct(sc, all - sc, { over: t });
+    }
+    const g = exo ? 1 : q, over = Math.max(0, v + a - max) * p, fixe = max === min; let D = 5 + 4 * w * Math.max(0, v / a - 14) + 60 * g ** 12; // rune trop petite pour la ligne, et item presque parfait
+    if (over > 0) D += 65 + 4 * over; else if (!fixe && (v + a - min) / (max - min) >= 0.8 - 1e-9) D += 45; // l'over, sinon le palier des 80 % (entre le min et le max)
+    D -= (lv < 170 ? 20 * Math.max(0, 1.1 - g) : 0) + (lv < 100 ? 15 : 0); // les petits niveaux passent mieux
+    const sc = Math.max(2, (100 - D) / 2), sn = over > 0 ? Math.max(5, 40 - 0.375 * (D - 100)) : D <= 100 ? Math.min(50, 100 - sc) : 50 - 0.375 * (D - 100);
+    return { D, over, sc: sc / 100, sn: Math.max(0, Math.min(sn, 100 - sc)) / 100 };
   }
   function chance(lines, l, rune, level) {
     const O = lines.filter(x => x.key !== l.key && x.max > 0), full = O.reduce((t, x) => t + x.max * W(x.key), 0), has = O.reduce((t, x) => t + Math.max(0, Math.min(x.val, x.max)) * W(x.key), 0);
-    return formula({ v: l.val, max: l.max || 0, a: rune.amt, p: W(l.key), level, q: full ? has / full : 0, exo: lines.some(x => (x.max || 0) <= 0 && x.val > 0 && W(x.key) >= 50) });
+    return formula({ v: l.val, min: Math.min(l.min || 0, l.max || 0), max: l.max || 0, a: rune.amt, p: W(l.key), level, q: full ? has / full : 0, unique: !!STATS[l.key].unique, exo: lines.some(x => (x.max || 0) <= 0 && (x.min || 0) >= 0 && x.val > 0 && ['PA', 'PM'].includes(x.key)) });
   }
   // La plus grosse rune qui passe à peu près aussi bien que la meilleure, sans dépasser la cible (sauf d'une miette) ni le plafond.
   function bestSize(l, target, lines = [l], level) {
@@ -47,7 +52,7 @@ const Engine = (() => {
     const spent = r1(lost - dRel); // poids réellement payé par la tentative
     const near = (a, b) => Math.abs(a - b) < EPS;
     // La Vitalité peut perdre un point de trop (tuto) : le poids payé dépasse alors la rune de 0,2.
-    const vit = losses.some(l => l.key === 'Vitalité') ? W('Vitalité') : 0, paid = (w, k) => near(spent, w) || vit > 0 && near(spent, w + vit) || (B[k] || 0) < 0 && near(spent, w / 2); // sur une ligne négative, la rune ne coûte que la moitié de son poids
+    const vit = losses.some(l => l.key === 'Vitalité') ? W('Vitalité') : 0, paid = (w, k) => near(spent, w) || vit > 0 && near(spent, w + vit) || (B[k] || 0) < 0 && (near(spent, w / 2) || vit > 0 && near(spent, w / 2 + vit)); // sur une ligne négative, la rune ne coûte que la moitié de son poids
     if (gains.length === 1) {
       const g = gains[0], rune = runesOf(g.key).find(r => r.amt === g.n);
       if (rune && !losses.length && near(dRel, 0)) return { type: 'SC', rune, gains, losses, dRel };
@@ -91,7 +96,7 @@ const Engine = (() => {
     if (s.goal === 'revente') { why.unshift('jet correct visé, pas le maximum'); return fin(b.d - 0.08); }
     const T = specsOf(s), fr = x => String(x).replace('.', ',');
     if (T.length) {
-      for (const x of [...T].reverse()) why.unshift(x.heavy ? `exo ${x.key} : environ 1 chance sur 100 par essai, et l'item à remonter après chaque échec` : x.t === 'exo' ? `exo ${x.key} de ${fr(x.w)} de poids` : `over ${x.key} de ${fr(x.w)} de poids au-dessus du max`);
+      for (const x of [...T].reverse()) why.unshift(x.heavy ? `exo ${x.key} : environ 1 chance sur ${TRIO.has(W(x.key)) ? 70 : 100} par essai, et l'item à remonter après chaque échec` : x.t === 'exo' ? `exo ${x.key} de ${fr(x.w)} de poids` : `over ${x.key} de ${fr(x.w)} de poids au-dessus du max`);
       return T.some(x => x.heavy) ? fin(1, 'Loterie') : fin(b.d + T.reduce((n, x) => n + x.w * (x.t === 'exo' ? 0.02 : 0.015), 0) + 0.08 * (T.length - 1));
     }
     return fin(b.d);
@@ -121,7 +126,7 @@ const Engine = (() => {
   // La même chance, en mots : d'après le taux de critique.
   const zone = (c, max, p) => max <= 0 && p >= 20 ? 'loterie' : c.sc >= 0.35 ? 'bonne' : c.sc >= 0.15 ? 'moyenne' : 'faible';
   function odds(lines, l, rune, level) {
-    const c = chance(lines, l, rune, level), z = zone(c, l.max || 0, W(l.key)); return { ...c, level: z, txt: z === 'loterie' ? 'environ 1 sur 100' : (l.max || 0) <= 0 ? 'faible (exo)' : z };
+    const c = chance(lines, l, rune, level), z = zone(c, l.max || 0, W(l.key)); return { ...c, level: z, txt: z === 'loterie' ? c.sc > 0.012 ? 'environ 1 sur 70' : 'environ 1 sur 100' : (l.max || 0) <= 0 ? 'faible (exo)' : z };
   }
 
   // Le jet le plus facile à atteindre qui vaut « part » du jet parfait en moyenne : on monte toujours la ligne la plus en retard,
@@ -136,11 +141,11 @@ const Engine = (() => {
   function defaults(lines, goal, level) {
     // En revente, on vise moins haut sur un item difficile : les derniers points coûtent trop cher.
     const d = difficulty(lines, level).d, part = d < 0.35 ? 0.85 : d < 0.6 ? 0.8 : 0.7, T = goal === 'revente' ? aim(lines, part) : {};
-    // Avant un exo, on s'arrête vers 80 % : au-delà, chaque rune critique deux fois moins, et il faut remonter après chaque échec.
+    // Avant un exo, on s'arrête juste sous 80 % de la fourchette : au-delà, chaque rune critique deux fois moins, et il faut remonter après chaque échec.
     return lines.map(l => {
       const max = l.max || l.val, min = l.min || 0;
       const heavy = W(l.key) * max >= HEAVY && max <= 2 && W(l.key) >= HEAVY;
-      const target = max <= 0 ? l.val : heavy ? max : goal === 'exo' ? Math.max(min, Math.ceil(max * 0.8 - 1e-9)) : goal !== 'revente' ? max : T[l.key] ?? max;
+      const target = max <= 0 ? l.val : heavy ? max : goal === 'exo' ? Math.max(min, Math.ceil(min + (max - min) * 0.8 - 1e-9) - 1) : goal !== 'revente' ? max : T[l.key] ?? max;
       return { ...l, target, role: max <= 0 ? 'ignore' : 'garder' };
     });
   }
@@ -194,7 +199,8 @@ const Engine = (() => {
       const rune = best.w <= rel + EPS ? best : runesOf(l.key).filter(r => r.w <= rel + EPS && r.amt <= best.amt).pop();
       return rune && { l, rune };
     }).filter(Boolean);
-    const risky = s.style === 'risque' || ov.size > 0;
+    // En revente, vider le reliquat avant de reposer la grosse rune réussit plus souvent et coûte moins cher (simulations).
+    const risky = s.style === 'risque' || ov.size > 0 || s.style !== 'prudent' && s.goal === 'revente';
 
     // 2. La grosse rune (PA, PM, PO, invocation) est tombée.
     if (heavyGap && (!risky || rel < 1)) {
@@ -219,7 +225,7 @@ const Engine = (() => {
     const tryExo = x => {
       const l = x.line || { key: x.key, val: 0, min: 0, max: 0 }; if (l.val >= x.goal) return null; const rune = runesOf(l.key)[0];
       if (l.val + rune.amt > x.top) return stop('Exo impossible', `${l.key} dépasserait 101 de poids.`);
-      if (rune.w >= 50) warn.push(price(rune) ? `En moyenne une centaine d'essais : environ ${Math.round(price(rune) * 100).toLocaleString('fr-FR')} kamas de runes, sans compter la remontée de l'item.` : 'En moyenne une centaine d\'essais, et l\'item à remonter après chaque échec.');
+      if (rune.w >= 50) warn.push(price(rune) ? `En moyenne environ 70 essais : ${Math.round(price(rune) * 70).toLocaleString('fr-FR')} kamas de runes, sans compter la remontée de l'item.` : 'En moyenne environ 70 essais, et l\'item à remonter après chaque échec.');
       return go(l, rune, T.length > 1 ? `L'item est prêt : tentative d'exo ${l.key}${x.heavy ? ', avant le reste, car il demande le plus d\'essais' : ', en dernier, car un seul échec suffit à le perdre'}.` : `L'item est prêt : tentative d'exo ${l.key}.`);
     }, light = (a, b) => b.w - a.w, big = exos.filter(x => x.heavy).sort(light).find(x => (x.line?.val || 0) < x.goal);
     if (big) return heavyGap ? go(heavyGap, runesOf(heavyGap.key)[0], 'Tout le reste est prêt : on repasse la grosse rune.') : tryExo(big);

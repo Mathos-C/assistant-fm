@@ -1,7 +1,7 @@
 const t = require('node:test'), A = require('node:assert'); globalThis.Engine = require('../src/engine.js'); const P = require('../src/plan.js');
 const L = (v, r = {}) => [['Vitalité', 41, 50], ['Puissance', 16, 20], ['Dommages Terre', 7, 10], ['Dommages Eau', 7, 10], ['Dommages Air', 7, 10]].map(([key, min, max], i) => ({ key, min, max, val: v[i] ?? max, target: max, role: r[key] || 'garder' }));
 const prices = Object.fromEntries(Object.values(STATS).flatMap(s => s.runes.map(([n, a]) => [n, a * s.w * 100])));
-t('simulation : un item presque fini coûte moins cher qu\'un mauvais jet', () => { const g = v => P.simulate({ goal: 'beau', level: 60, reliquat: 0, lines: L(v) }, { prices }); const a = g([48, 19, 10, 10, 9]), b = g([41, 16, 7, 7, 7]); console.log('presque fini', Math.round(a.cost), a.ok, '| mauvais jet', Math.round(b.cost), b.ok); A.ok(a.cost < b.cost); A.equal(P.simulate({ goal: 'beau', level: 60, reliquat: 0, lines: L([]) }, { prices }).cost, 0); });
+t('simulation : un item presque fini coûte moins cher qu\'un mauvais jet', () => { const g = v => P.simulate({ goal: 'beau', level: 60, reliquat: 0, lines: L(v).map((l, i) => ({ ...l, target: [48, 19, 10, 9, 10][i] })) }, { prices }, 150); const a = g([48, 19, 9, 9, 10]), b = g([41, 16, 7, 7, 7]); console.log('presque fini', Math.round(a.cost), a.ok, '| mauvais jet', Math.round(b.cost), b.ok); A.ok(a.cost < b.cost); A.equal(P.simulate({ goal: 'beau', level: 60, reliquat: 0, lines: L([]) }, { prices }).cost, 0); });
 t('tes résultats corrigent la formule, sans s\'emballer', () => {
   A.equal(P.learn([]).fix.bonne.ok, 1); const x = (res, val = 10) => ({ rune: 'Fo', poids: 1, val, max: 50, poidsItem: 100, poidsMax: 300, niveau: 100, res }), L = P.learn([...Array(100).fill(x('EC')), ...Array(100).fill(x('SN'))]);
   A.equal(L.zones.bonne.n, 200); A.equal(L.n, 200); A.ok(L.fix.bonne.ok > 0.5 && L.fix.bonne.ok < 0.65, L.fix.bonne.ok); A.ok(L.fix.bonne.sc < 0.25); A.equal(L.fix.faible.ok, 1); A.ok(P.learn(Array(3).fill(x('EC'))).fix.bonne.ok > 0.9);
@@ -26,3 +26,11 @@ t('plans : sacrifices, marché, et pas de gros exo proposé', () => {
 });
 t('vitesse de simulation', () => { const s = { goal: 'over', specs: [{ key: 'Vitalité', target: 80 }], level: 60, reliquat: 0, lines: L([41, 16, 7, 7, 7]) }, a = process.hrtime.bigint(), r = P.simulate(s, { prices }, 60), ms = Number(process.hrtime.bigint() - a) / 1e6; console.log('60 parties', Math.round(ms), 'ms', JSON.stringify(r)); A.ok(ms < 3000); });
 t('aucun nom global en double entre les fichiers de l\'appli', () => { const fs = require('fs'), F = [...fs.readFileSync('build.js', 'utf8').matchAll(/js\('(src\/[a-z]+\.js)'\)/g)].map(m => m[1]); A.ok(F.length > 10); new (require('vm').Script)(F.map(f => fs.readFileSync(f, 'utf8')).join('\n')); });
+t('pertes : le compte des poids est juste, et le reliquat ne protège pas un over', () => {
+  let x = 7; const R = () => (x = x * 48271 % 2147483647) / 2147483647, fix = P.learn([]).fix, rune = Engine.runesOf('Dommages Air')[0], w = s => s.lines.reduce((t, l) => t + l.val * STATS[l.key].w, 0); let over = 0, pa = 0;
+  for (let i = 0; i < 4000; i++) {
+    const s = { level: 60, reliquat: 8, lines: [...L([60]), { key: 'PA', min: 1, max: 1, val: 1 }] }, before = w(s), l = s.lines[4]; l.val = 7; const b0 = w(s); P.cast(s, l, rune, fix, R); const up = (l.val === 8 ? 5 : 0), gone = b0 + up - w(s), rel = s.reliquat - 8;
+    if (gone || rel) A.ok(Math.abs(gone - rel - 5) < 0.21, `${gone} ${rel}`); if (s.lines[0].val < 60) over++; if (!s.lines[5].val) pa++; A.ok(s.lines.every(l => l.val >= 0) && s.reliquat >= 0 && before);
+  }
+  A.ok(over > 800, 'over touché ' + over); A.ok(pa < 40, 'PA tombé ' + pa);
+});
