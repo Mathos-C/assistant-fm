@@ -205,7 +205,7 @@ const Engine = (() => {
     }).filter(Boolean);
     // Avec la formule publiée, reposer la grosse rune tout de suite réussit bien plus souvent. Avec celle du simulateur,
     // c'est l'inverse en revente : il vaut mieux vider le reliquat d'abord (comparé par simulation).
-    const risky = s.style === 'risque' || ov.size > 0 || version === 'simulateur' && s.style !== 'prudent' && s.goal === 'revente';
+    const risky = s.style === 'risque' || s.style !== 'prudent' && (ov.size > 0 || version === 'simulateur' && s.goal === 'revente');
 
     // 2. La grosse rune (PA, PM, PO, invocation) est tombée.
     if (heavyGap && (!risky || rel < 1)) {

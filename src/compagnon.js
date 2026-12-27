@@ -53,10 +53,28 @@ let money = null, ask = null, moneyFor = '';
 const specName = () => Plan.pending(S).map(x => `${x.t === 'over' ? 'l\'over' : 'l\'exo'} ${x.key}`).slice(0, 2).join(' puis ');
 function advise() {
   if (!S?.started) { money = ask = null; delete thinking.live; return; }
-  const c = Plan.choice({ ...S, prices }), key = JSON.stringify([S.lines, S.reliquat, S.goal, S.specs, S.hold, S.asked, S.cost, S.spent, S.resale, S.budget]); ask = c ? { stat: c.stat, share: Plan.ready(S) } : null; if (key === moneyFor) return; moneyFor = key;
-  const s = { ...S, prices: {}, budget: 0, warn: undefined }, value = valuer(S.name), now = value(S.lines), opt = { value, runes: 250 }, jobs = [{ s, opt }]; if (c) jobs.push({ s: { ...s, hold: Plan.holdOf(S) }, opt });
+  const c = Plan.choice({ ...S, prices }), key = JSON.stringify([S.lines, S.reliquat, S.goal, S.specs, S.hold, S.asked, S.fall, S.cost, S.spent, S.resale, S.budget]); ask = c ? { stat: c.stat, share: Plan.ready(S) } : null; if (key === moneyFor) return; moneyFor = key;
+  const s = { ...S, prices: {}, budget: 0, style: fallStyle() }, value = valuer(S.name), now = value(S.lines), opt = { value, runes: 250 }, jobs = [{ s, opt }]; if (c) jobs.push({ s: { ...s, hold: Plan.holdOf(S) }, opt });
   if (advice?.kind !== 'rune' || advice.bonus) { delete thinking.live; money = finish(now); return; } // un calcul lancé avant cette rune ne compte plus
   think('live', jobs, r => { if (!S?.started) return; if (ask) { ask.a = r[0]; ask.b = r[1]; } money = judge(r[1] && r[1].net > r[0].net ? r[1] : r[0], now); draw(); });
+}
+// PA, PM, PO ou invocation tombé : les deux choix sont simulés, le meilleur est conseillé et suivi en attendant la réponse.
+let fall = null, fallFor = '';
+const fallStyle = () => S.fall || (fall?.best ? fall.best === 'now' ? 'prudent' : 'risque' : S.style);
+function fallCheck() {
+  if (!S?.started) { fall = null; return; } const heavy = S.lines.some(l => l.role === 'garder' && l.max > 0 && Engine.W(l.key) >= 30 && l.val < l.target);
+  if (!heavy) delete S.fall; // reposée : la prochaine chute reposera la question
+  const f = !S.fall && !['prudent', 'risque'].includes(S.style) ? Plan.fallen({ ...S, prices }) : null; if (!f) { fall = null; fallFor = ''; delete thinking.fall; return; }
+  const key = JSON.stringify([S.lines, S.reliquat, S.goal, S.specs]); if (key === fallFor && fall) return; fallFor = key; fall = f;
+  const s = { ...S, prices: {}, budget: 0 }, opt = { value: valuer(S.name), runes: 250 };
+  think('fall', [{ s: { ...s, style: 'prudent' }, opt }, { s: { ...s, style: 'risque' }, opt }], ([a, b]) => { if (!S?.started || fall !== f) return; const r = Plan.better(a, b); Object.assign(f, { a, b, best: r.first ? 'now' : 'later', tie: r.tie, by: r.by }); advice = Engine.next({ ...S, prices, style: fallStyle() }); moneyFor = ''; advise(); draw(); }, 700);
+}
+function fallHtml() {
+  if (!fall || pause) return ''; const f = fall, name = { PA: 'le PA', PM: 'le PM', 'Portée': 'la PO', Invocations: 'l\'invocation' }[f.key] || f.key, rel = String(S.reliquat).replace('.', ','), tag = k => f.best === k && !f.tie ? '<em>Conseillé</em>' : '';
+  const nums = r => r ? `<small>Réussite ${chance10(r.ok)}${r.noPrice ? '' : `, ≈ ${about(r.cost)} de runes`}</small>` : '<small>Calcul…</small>';
+  const gap = { net: 'devrait rapporter plus', ok: 'réussit plus souvent', cost: 'coûte moins cher' }[f.by];
+  const why = !f.best ? 'Je compare les deux sur ton item…' : f.tie ? 'Les deux se valent ici : choisis selon ton envie.' : f.best === 'now' ? `Ça ${gap} : l'item est encore léger, et tes ${rel} de reliquat paient une bonne partie de la rune.` : `Ça ${gap} : tes ${rel} de reliquat paient d'abord les autres runes, et tu reposes ${name} à la fin.`;
+  return `<div class="ask"><b>${name[0].toUpperCase() + name.slice(1)} est tombé${/^(la|l')/.test(name) ? 'e' : ''}.</b> On fait quoi ?<div class="row"><button data-act="poser" class="${f.best === 'now' && !f.tie ? 'main' : ''}">${tag('now')}Reposer tout de suite${nums(f.a)}</button><button data-act="vider" class="${f.best === 'later' && !f.tie ? 'main' : ''}">${tag('later')}Vider le reliquat d'abord${nums(f.b)}</button></div><p class="askw">${esc(why)}</p></div>`;
 }
 const finish = now => now ? { k: now * TAX > invested() ? 'sell' : 'wait', t: 'Vends maintenant', x: `Vers ${fmt(now)} : ${now * TAX >= invested() ? 'gain' : 'perte'} d'environ ${about(Math.abs(now * TAX - invested()))}.` } : null;
 function judge(r, now) {
@@ -75,8 +93,9 @@ function judge(r, now) {
 const oldMarket = () => { const m = marche[canon(S.name || '')]; return m && Date.now() - m.t > 2 * DAY ? ` <small>Prix relevés ${ago(m.t)} : à revérifier.</small>` : ''; };
 const moneyHtml = () => money && !pause ? `<p class="money ${money.k}"><b>${esc(money.t)}</b> ${esc(money.x)}${oldMarket()}</p>` : '';
 function askHtml() {
+  if (fall) return fallHtml();
   if (!ask || pause) return ''; const f = r => r ? `<small>${r.noPrice ? '' : `≈ ${about(r.cost)} de runes, `}réussite ${chance10(r.ok)}</small>` : '', a = ask.a, b = ask.b, over = a && b && (a.net != null && b.net != null ? b.net > a.net : b.ok / (b.mean + 1) > a.ok / (a.mean + 1));
   return `<div class="ask"><b>Ton item est à ${Math.round(ask.share * 100)} % du jet visé.</b> On fait quoi ?<div class="row"><button data-act="suite" class="${over ? 'main' : ''}">Passer à ${esc(specName())}${f(b)}</button><button data-act="stats" class="${a && !over ? 'main' : ''}">Finir les stats${f(a)}</button></div></div>`;
 }
 // Changer d'avis reste possible à tout moment.
-const switchHtml = () => S.hold ? '<button class="link" data-act="stats">Remonter encore les stats</button>' : S.asked && Plan.pending(S).length && Plan.ready(S) >= 0.6 && advice?.kind === 'rune' && !Plan.pending(S).some(x => x.key === advice.line) ? `<button class="link" data-act="suite">Passer à ${esc(specName())}</button>` : '';
+const switchHtml = () => S.fall ? `<button class="link" data-act="${S.fall === 'prudent' ? 'vider' : 'poser'}">${S.fall === 'prudent' ? 'Plutôt vider le reliquat d\'abord' : 'Plutôt reposer la grosse rune maintenant'}</button>` : S.hold ? '<button class="link" data-act="stats">Remonter encore les stats</button>' : S.asked && Plan.pending(S).length && Plan.ready(S) >= 0.6 && advice?.kind === 'rune' && !Plan.pending(S).some(x => x.key === advice.line) ? `<button class="link" data-act="suite">Passer à ${esc(specName())}</button>` : '';

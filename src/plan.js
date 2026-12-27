@@ -12,12 +12,12 @@ const Plan = (() => {
   }
   // Laquelle des deux formules explique le mieux tes essais ? On ne quitte la formule publiée que si l'autre est nettement meilleure.
   function arbiter(tries = []) {
-    let d = 0, n = 0; for (const t of tries) { if ((t.max || 0) <= 0) continue; const a = forecast(t, 'publiee'), b = forecast(t, 'simulateur'); if (!a) continue; const p = c => Math.max(0.01, t.res === 'SC' ? c.sc : t.res === 'SN' ? c.sn : 1 - c.sc - c.sn); n++; d += Math.log(p(b) / p(a)); }
+    let d = 0, n = 0; for (const t of tries) { if (t.off || (t.max || 0) <= 0) continue; const a = forecast(t, 'publiee'), b = forecast(t, 'simulateur'); if (!a) continue; const p = c => Math.max(0.01, t.res === 'SC' ? c.sc : t.res === 'SN' ? c.sn : 1 - c.sc - c.sn); n++; d += Math.log(p(b) / p(a)); }
     return { by: n >= 40 && d > 4 ? 'simulateur' : 'publiee', n, lead: d };
   }
   function learn(tries = []) {
     const zones = Object.fromEntries(ZONES.map(z => [z, { n: 0, ok: 0, sc: 0, pok: 0, psc: 0 }]));
-    for (const t of tries) { const f = forecast(t); if (!f) continue; const s = zones[f.z]; s.n++; s.pok += f.sc + f.sn; s.psc += f.sc; if (t.res !== 'EC') s.ok++; if (t.res === 'SC') s.sc++; }
+    for (const t of tries) { const f = !t.off && forecast(t); if (!f) continue; const s = zones[f.z]; s.n++; s.pok += f.sc + f.sn; s.psc += f.sc; if (t.res !== 'EC') s.ok++; if (t.res === 'SC') s.sc++; }
     const fix = (got, want, n) => { const m = n ? want / n : 1; return m ? (got + K * m) / (want + K * m) : 1; };
     return { zones, fix: Object.fromEntries(ZONES.map(z => { const s = zones[z]; return [z, { sc: fix(s.sc, s.psc, s.n), ok: fix(s.ok, s.pok, s.n) }]; })), n: Object.values(zones).reduce((a, s) => a + s.n, 0) };
   }
@@ -89,6 +89,18 @@ const Plan = (() => {
     const a = Engine.next(s), b = Engine.next({ ...s, hold: holdOf(s) }); return a.kind === 'rune' && b.kind === 'rune' && a.line !== b.line && !a.safe ? { next: b, stat: a.line } : null;
   }
 
+  // Une grosse stat (PA, PM, PO, invocation) vient de tomber : la reposer tout de suite, ou vider le reliquat d'abord ?
+  // On ne demande que si les deux choix mènent vraiment à une rune différente.
+  function fallen(s) {
+    const l = s.lines.find(l => l.role === 'garder' && l.max > 0 && W(l.key) >= HEAVY && l.val < l.target); if (!l || (s.reliquat || 0) < 1) return null;
+    const a = Engine.next({ ...s, budget: 0, style: 'prudent' }), b = Engine.next({ ...s, budget: 0, style: 'risque' }); return a.kind === 'rune' && b.kind === 'rune' && a.line === l.key && b.line !== l.key ? { key: l.key, now: a, later: b } : null;
+  }
+  // Le meilleur des deux : le bénéfice s'il est connu, sinon la réussite, puis le coût. tie : ils se valent.
+  function better(a, b) {
+    if (a.net != null && b.net != null) { const d = a.net - b.net, ref = Math.max(200, 0.05 * Math.max(Math.abs(a.net), Math.abs(b.net))); return { first: d >= 0, tie: Math.abs(d) < ref, by: 'net' }; }
+    const d = a.ok - b.ok; if (Math.abs(d) >= 0.08) return { first: d > 0, tie: false, by: 'ok' }; const c = (b.mean - a.mean) / Math.max(1, a.mean, b.mean); return { first: c >= 0, tie: Math.abs(c) < 0.1, by: 'cost' };
+  }
+
   // Lignes qu'on lâche en premier pour alléger l'item (tuto : « il faut oser sacrifier »).
   const MINOR = [/^(Pods|Initiative|Prospection|Dommages Renvoyés)$/, /^Résistances /, /^(Fuite|Tacle|Esquive|Retrait|Soins)/, /Pièges/, /^(Résistance|Dommages) (Critiques|Poussée)/, /^% Résistance/, /^% Critique/, /^Sagesse$/];
   const minor = k => { const i = MINOR.findIndex(r => r.test(k)); return i < 0 ? 99 : i; };
@@ -111,6 +123,6 @@ const Plan = (() => {
     }
     return out;
   }
-  return { cast, arbiter, ZONES, forecast, learn, habits, runner, simulate, ready, holdOf, pending, choice, candidates };
+  return { cast, arbiter, ZONES, forecast, learn, habits, runner, simulate, ready, holdOf, pending, choice, fallen, better, candidates };
 })();
 if (typeof module !== 'undefined') module.exports = Plan;

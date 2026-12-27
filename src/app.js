@@ -21,6 +21,9 @@ const GOALS = { revente: ['Revente', 'Un bon jet, à moindre coût. S\'arrête t
 }
 const regles = { ventes: 10, marge: 20, ...load('regles', {}) };
 let S = null, prices = load('prices', {}), pdates = load('pdates', {}), hist = load('hist', []), stats = load('stats', {}), tries = load('tries', []);
+// Les essais d'avant cette date étaient des FM de test, d'après le joueur : gardés, mais pas comptés. Réversible dans « Mes comptes ».
+const dropTests = () => { for (const t of tries) if ((t.d || 0) < 1798390087071) t.off = true; };
+if (!load('testsOff', false)) { dropTests(); save('tries', tries); save('testsOff', true); }
 Engine.use(Plan.arbiter(tries).by);
 let pricing = false, studying = false, study = null, studies = {}, plan = null;
 let nbOn = false, nbTarget = ''; // relevé en cours dans le carnet, et item à chercher
@@ -104,7 +107,7 @@ function drawSetup() {
   $('goals').innerHTML = Object.entries(GOALS).map(([k, [t, d]]) => `<button class="goal" data-goal="${k}" aria-pressed="${S.goal === k}"><b>${t}</b><span class="mut">${d}</span></button>`).join('');
   const heavy = S.lines.some(l => Engine.W(l.key) >= 30 && l.max > 0);
   let o = syncSpecs();
-  if (heavy && !['over', 'mixte'].includes(S.goal)) o += `<label class="f">Si une grosse rune tombe<select id="sty"><option value="auto">Laisser l'appli choisir (conseillé)</option><option value="prudent" ${S.style === 'prudent' ? 'selected' : ''}>La reposer tout de suite</option><option value="risque" ${S.style === 'risque' ? 'selected' : ''}>Vider le reliquat d'abord</option></select></label>`;
+  if (heavy && !['over', 'mixte'].includes(S.goal)) o += `<label class="f">Si une grosse rune tombe<select id="sty"><option value="auto">Me demander à chaque fois (conseillé)</option><option value="prudent" ${S.style === 'prudent' ? 'selected' : ''}>La reposer tout de suite</option><option value="risque" ${S.style === 'risque' ? 'selected' : ''}>Vider le reliquat d'abord</option></select></label>`;
   $('opts').innerHTML = o; drawDiff(); keepFm();
   $('lines').innerHTML = S.lines.map((l, i) => `<tr><td>${esc(l.key)}</td>${['val', 'min', 'max', 'target'].map(f => `<td><input type="number" aria-label="${esc(l.key)} ${f}" data-i="${i}" data-f="${f}" value="${l[f]}"></td>`).join('')}<td><select aria-label="${esc(l.key)} rôle" data-i="${i}" data-f="role">${[['garder', 'À garder'], ['sacrifier', 'À sacrifier'], ['ignore', 'Ignorer']].map(([v, t]) => `<option value="${v}" ${l.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('');
 }
@@ -135,7 +138,7 @@ $('edit').onclick = () => { live = false; showSetup(); };
 // La FM en cours est gardée à chaque changement : un rechargement ne perd plus rien.
 function keepFm() { if (S?.started) save('encours', { server, path, S }); }
 function refresh() {
-  advice = Engine.next({ ...S, prices }); S.other = '';
+  fallCheck(); advice = Engine.next({ ...S, prices, style: fallStyle() }); S.other = '';
   $('other').innerHTML = '<option value="">Je suis le conseil</option>' + S.lines.map(l => l.key).concat(Engine.specsOf(S).map(x => x.key)).filter((k, i, a) => a.indexOf(k) === i).map(k => `<optgroup label="${esc(k)}">${Engine.runesOf(k).map(r => `<option value="${esc(r.name)}">${esc(r.name)} (+${r.amt})</option>`).join('')}</optgroup>`).join('');
   advise(); draw(); keepFm();
 }
@@ -197,7 +200,7 @@ function cardHtml() {
     return `<div class="adv ${a.kind}"><div class="big">${esc(a.title)}</div>${moneyHtml()}<p>${esc(a.why)}</p>${btn}${switchHtml()}${w}${foot}</div>`;
   }
   const pc = x => `${Math.round(x * 100)} %`, h = Plan.learn(tries).zones[a.odds.level], perso = h.n >= 20 ? `<span class="mut">Chez toi : ${Math.round(h.ok / h.n * 100)} % passent, sur ${h.n} essais</span>` : '', nums = `<div class="odds" title="Critique : passe sans rien casser. Passe : la rune passe, mais son poids est pris ailleurs."><i style="width:${a.odds.sc * 100}%"></i><i style="width:${a.odds.sn * 100}%"></i></div><p class="mut oddt">Critique <b>${pc(a.odds.sc)}</b> · passe <b>${pc(a.odds.sn)}</b> · échec <b>${pc(Math.max(0, 1 - a.odds.sc - a.odds.sn))}</b></p>`;
-  return `<div class="adv rune ${ask && !pause ? 'asking' : ''}">${stone()}${askHtml()}<div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div>${nums}${moneyHtml()}<p class="why">${esc(a.why)}</p>${ask ? '' : `<p class="mut risk">${esc(a.risk)}</p>`}${switchHtml()}${w}${foot}</div>`;
+  return `<div class="adv rune ${(ask || fall) && !pause ? 'asking' : ''}">${stone()}${askHtml()}<div class="eyebrow">${a.bonus ? 'Bonus facultatif' : 'Prochaine rune'}</div><div class="big">${esc(a.rune.name)}</div><div class="gain">+${a.rune.amt} ${esc(a.line)}</div><div class="row tags">${a.safe ? '<span class="pill safe">Sans risque</span>' : ''}<span class="pill ${a.odds.level}">Chance ${esc(a.odds.txt)}</span>${perso}</div>${nums}${moneyHtml()}<p class="why">${esc(a.why)}</p>${ask || fall ? '' : `<p class="mut risk">${esc(a.risk)}</p>`}${switchHtml()}${w}${foot}</div>`;
 }
 const TYPES = { SC: ['Critique', 'ok'], SN: ['Passée', 'mid'], EC: ['Échec', 'bad'], 'EC?': ['Échec', 'bad'], '?': ['Plusieurs', ''] };
 function bar(l) {
@@ -220,8 +223,9 @@ function apply(r) {
   if (r.lines.filter(l => { const o = S.lines.find(x => x.key === l.key); return !o || (l.max != null && o.max !== l.max); }).length >= 2) { live = false; const t = 'Nouvel item détecté : termine l\'item en cours, puis clique sur « Scanner l\'item ».'; say(t); setPause(t, true); return; }
   const after = S.lines.map(l => ({ ...l, val: seen[l.key]?.val ?? 0 }));
   for (const l of r.lines) if (!S.lines.some(x => x.key === l.key)) after.push({ ...l, min: l.min ?? 0, max: l.max ?? 0, target: l.val, role: 'garder' });
-  const exp = played();
-  const ev = Engine.explain(S.lines, after, S.reliquat, r.reliquat, exp);
+  let exp = played(), ev = Engine.explain(S.lines, after, S.reliquat, r.reliquat, exp);
+  // Question ouverte (PA, PM… tombé) et pas de réponse : la rune posée dit quel choix a été fait.
+  if (ev && fall && !S.other) { const alt = [fall.now, fall.later].map(a => a.rune).find(x => x.name !== exp?.name), e2 = !ev.rune && alt && Engine.explain(S.lines, after, S.reliquat, r.reliquat, alt); if (e2?.rune) ev = e2; if (ev.rune) S.fall = ev.rune.key === fall.key ? 'prudent' : 'risque'; if (ev.rune && ev.rune.name === alt?.name) exp = alt; }
   if (!ev) { missing = 0; return; }
   const lostRows = S.lines.filter(l => l.val !== 0 && !seen[l.key]);
   if (lostRows.length && !Engine.confirmsDrop(ev)) {
@@ -267,6 +271,7 @@ function act(e) {
   if (a === 'plus') { S.budget += advice.step || 0; refresh(); }
   if (a === 'libre') { S.budget = 0; refresh(); }
   if (a === 'fin') $('end').click();
+  if (a === 'poser' || a === 'vider') { S.fall = a === 'poser' ? 'prudent' : 'risque'; refresh(); say(a === 'poser' ? 'On repose la grosse rune tout de suite.' : 'On vide le reliquat d\'abord.'); }
   if (a === 'suite') { S.hold = Plan.holdOf(S); refresh(); say(`On garde les stats du moment et on passe à ${specName()}.`); }
   if (a === 'stats') { delete S.hold; S.asked = true; refresh(); say('On finit d\'abord les stats.'); }
 }
