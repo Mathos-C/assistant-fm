@@ -8,4 +8,5 @@ const parts = [js(T + '/dist/tesseract.min.js'), ...['data', 'items', 'meta', 's
 fs.mkdirSync('dist', { recursive: true });
 fs.writeFileSync('dist/index.html', fs.readFileSync('src/index.html', 'utf8').replace('<!--SCRIPTS-->', () => parts).replace('__LILITA__', b64('node_modules/@fontsource/lilita-one/files/lilita-one-latin-400-normal.woff2')).replace('__NUNITO__', b64('node_modules/@fontsource-variable/nunito-sans/files/nunito-sans-latin-wght-normal.woff2')).replace('__VERSION__', require('./package.json').version));
 fs.copyFileSync('dist/index.html', 'dist/Assistant-FM.html');
+fs.cpSync('assets', 'dist/assets', { recursive: true }); // images des items et des stats, chargées seulement quand elles s'affichent
 console.log((fs.statSync('dist/Assistant-FM.html').size / 1e6).toFixed(1) + ' Mo');

@@ -15,7 +15,8 @@ const STATS = {
 "Ra Fo",
 10
 ]
-]
+],
+"img": 78043
 },
 "Sagesse": {
 "w": 3,
@@ -32,7 +33,8 @@ const STATS = {
 "Ra Sa",
 10
 ]
-]
+],
+"img": 78049
 },
 "Intelligence": {
 "w": 1,
@@ -49,7 +51,8 @@ const STATS = {
 "Ra Ine",
 10
 ]
-]
+],
+"img": 78037
 },
 "Vitalité": {
 "w": 0.2,
@@ -66,7 +69,8 @@ const STATS = {
 "Ra Vi",
 50
 ]
-]
+],
+"img": 78052
 },
 "Agilité": {
 "w": 1,
@@ -83,7 +87,8 @@ const STATS = {
 "Ra Age",
 10
 ]
-]
+],
+"img": 78046
 },
 "Chance": {
 "w": 1,
@@ -100,7 +105,8 @@ const STATS = {
 "Ra Cha",
 10
 ]
-]
+],
+"img": 78040
 },
 "PA": {
 "w": 100,
@@ -109,7 +115,8 @@ const STATS = {
 "Ga Pa",
 1
 ]
-]
+],
+"img": 78055
 },
 "PM": {
 "w": 90,
@@ -118,7 +125,8 @@ const STATS = {
 "Ga Pme",
 1
 ]
-]
+],
+"img": 78056
 },
 "% Critique": {
 "w": 10,
@@ -127,7 +135,8 @@ const STATS = {
 "Cri",
 1
 ]
-]
+],
+"img": 78014
 },
 "Soins": {
 "w": 10,
@@ -140,7 +149,8 @@ const STATS = {
 "Pa So",
 3
 ]
-]
+],
+"img": 78013
 },
 "Dommages": {
 "w": 20,
@@ -149,7 +159,8 @@ const STATS = {
 "Do",
 1
 ]
-]
+],
+"img": 78015
 },
 "Puissance": {
 "w": 2,
@@ -166,7 +177,8 @@ const STATS = {
 "Ra Pui",
 10
 ]
-]
+],
+"img": 78016
 },
 "Dommages Renvoyés": {
 "w": 5,
@@ -179,7 +191,8 @@ const STATS = {
 "Pa Do Ren",
 3
 ]
-]
+],
+"img": 78017
 },
 "Portée": {
 "w": 51,
@@ -188,7 +201,8 @@ const STATS = {
 "Po",
 1
 ]
-]
+],
+"img": 78018
 },
 "Invocations": {
 "w": 30,
@@ -197,7 +211,8 @@ const STATS = {
 "Invo",
 1
 ]
-]
+],
+"img": 78019
 },
 "Pods": {
 "w": 0.25,
@@ -214,7 +229,8 @@ const STATS = {
 "Ra Pod",
 100
 ]
-]
+],
+"img": 78020
 },
 "Dommages Pièges": {
 "w": 5,
@@ -227,7 +243,8 @@ const STATS = {
 "Pa Do Pi",
 3
 ]
-]
+],
+"img": 78268
 },
 "Puissance Pièges": {
 "w": 2,
@@ -244,7 +261,8 @@ const STATS = {
 "Ra Per Pi",
 10
 ]
-]
+],
+"img": 78024
 },
 "Initiative": {
 "w": 0.1,
@@ -261,7 +279,8 @@ const STATS = {
 "Ra Ini",
 100
 ]
-]
+],
+"img": 78025
 },
 "Prospection": {
 "w": 3,
@@ -274,7 +293,8 @@ const STATS = {
 "Pa Prospe",
 3
 ]
-]
+],
+"img": 78036
 },
 "Résistances Feu": {
 "w": 2,
@@ -291,7 +311,8 @@ const STATS = {
 "Ra Ré Feu",
 10
 ]
-]
+],
+"img": 78028
 },
 "Résistances Air": {
 "w": 2,
@@ -308,7 +329,8 @@ const STATS = {
 "Ra Ré Air",
 10
 ]
-]
+],
+"img": 78032
 },
 "Résistances Eau": {
 "w": 2,
@@ -325,7 +347,8 @@ const STATS = {
 "Ra Ré Eau",
 10
 ]
-]
+],
+"img": 78030
 },
 "Résistances Terre": {
 "w": 2,
@@ -342,7 +365,8 @@ const STATS = {
 "Ra Ré Terre",
 10
 ]
-]
+],
+"img": 78034
 },
 "Résistances Neutre": {
 "w": 2,
@@ -359,7 +383,8 @@ const STATS = {
 "Ra Ré Neutre",
 10
 ]
-]
+],
+"img": 78057
 },
 "% Résistance Feu": {
 "w": 6,
@@ -368,7 +393,8 @@ const STATS = {
 "Ré Per Feu",
 1
 ]
-]
+],
+"img": 78029
 },
 "% Résistance Air": {
 "w": 6,
@@ -377,7 +403,8 @@ const STATS = {
 "Ré Per Air",
 1
 ]
-]
+],
+"img": 78033
 },
 "% Résistance Terre": {
 "w": 6,
@@ -386,7 +413,8 @@ const STATS = {
 "Ré Per Terre",
 1
 ]
-]
+],
+"img": 78035
 },
 "% Résistance Neutre": {
 "w": 6,
@@ -395,7 +423,8 @@ const STATS = {
 "Ré Per Neutre",
 1
 ]
-]
+],
+"img": 78058
 },
 "% Résistance Eau": {
 "w": 6,
@@ -404,7 +433,8 @@ const STATS = {
 "Ré Per Eau",
 1
 ]
-]
+],
+"img": 78031
 },
 "Fuite": {
 "w": 4,
@@ -417,7 +447,8 @@ const STATS = {
 "Pa Fui",
 3
 ]
-]
+],
+"img": 78076
 },
 "Tacle": {
 "w": 4,
@@ -430,7 +461,8 @@ const STATS = {
 "Pa Tac",
 3
 ]
-]
+],
+"img": 78077
 },
 "Esquive PA": {
 "w": 7,
@@ -443,7 +475,8 @@ const STATS = {
 "Pa Ré Pa",
 3
 ]
-]
+],
+"img": 78083
 },
 "Esquive PM": {
 "w": 7,
@@ -456,7 +489,8 @@ const STATS = {
 "Pa Ré Pme",
 3
 ]
-]
+],
+"img": 78085
 },
 "Retrait PA": {
 "w": 7,
@@ -469,7 +503,8 @@ const STATS = {
 "Pa Ret Pa",
 3
 ]
-]
+],
+"img": 78087
 },
 "Retrait PM": {
 "w": 7,
@@ -482,7 +517,8 @@ const STATS = {
 "Pa Ret Pme",
 3
 ]
-]
+],
+"img": 78089
 },
 "Dommages Poussée": {
 "w": 5,
@@ -499,7 +535,8 @@ const STATS = {
 "Ra Do Pou",
 10
 ]
-]
+],
+"img": 78081
 },
 "Résistances Poussée": {
 "w": 2,
@@ -516,7 +553,8 @@ const STATS = {
 "Ra Ré Pou",
 10
 ]
-]
+],
+"img": 78079
 },
 "Dommages Critiques": {
 "w": 5,
@@ -529,7 +567,8 @@ const STATS = {
 "Pa Do Cri",
 3
 ]
-]
+],
+"img": 78073
 },
 "Résistances Critiques": {
 "w": 2,
@@ -546,7 +585,8 @@ const STATS = {
 "Ra Ré Cri",
 10
 ]
-]
+],
+"img": 78071
 },
 "Dommages Terre": {
 "w": 5,
@@ -559,7 +599,8 @@ const STATS = {
 "Pa Do Terre",
 3
 ]
-]
+],
+"img": 78065
 },
 "Dommages Feu": {
 "w": 5,
@@ -572,7 +613,8 @@ const STATS = {
 "Pa Do Feu",
 3
 ]
-]
+],
+"img": 78063
 },
 "Dommages Eau": {
 "w": 5,
@@ -585,7 +627,8 @@ const STATS = {
 "Pa Do Eau",
 3
 ]
-]
+],
+"img": 78061
 },
 "Dommages Air": {
 "w": 5,
@@ -598,7 +641,8 @@ const STATS = {
 "Pa Do Air",
 3
 ]
-]
+],
+"img": 78067
 },
 "Dommages Neutre": {
 "w": 5,
@@ -611,7 +655,8 @@ const STATS = {
 "Pa Do Neutre",
 3
 ]
-]
+],
+"img": 78069
 },
 "% Dommages mêlée": {
 "w": 15,
@@ -620,7 +665,8 @@ const STATS = {
 "Do Per Mé",
 1
 ]
-]
+],
+"img": 78092
 },
 "% Dommages distance": {
 "w": 15,
@@ -629,7 +675,8 @@ const STATS = {
 "Do Per Di",
 1
 ]
-]
+],
+"img": 78091
 },
 "% Dommages d'armes": {
 "w": 15,
@@ -638,7 +685,8 @@ const STATS = {
 "Do Per Ar",
 1
 ]
-]
+],
+"img": 78093
 },
 "% Dommages aux sorts": {
 "w": 15,
@@ -647,7 +695,8 @@ const STATS = {
 "Do Per So",
 1
 ]
-]
+],
+"img": 78094
 },
 "% Résistance mêlée": {
 "w": 10,
@@ -656,7 +705,8 @@ const STATS = {
 "Ré Per Mé",
 1
 ]
-]
+],
+"img": 78095
 },
 "% Résistance distance": {
 "w": 10,
@@ -665,7 +715,8 @@ const STATS = {
 "Ré Per Di",
 1
 ]
-]
+],
+"img": 78096
 },
 "Arme de chasse": {
 "w": 5,
@@ -675,7 +726,8 @@ const STATS = {
 "Chasse",
 1
 ]
-]
+],
+"img": 78059
 }
 };
 if (typeof module !== "undefined") module.exports = { STATS };

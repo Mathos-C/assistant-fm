@@ -19,6 +19,10 @@ jobs:
         run: |
           # Items et runes : le mercredi, ou à la demande
           if [ '${{ github.event_name }}' = workflow_dispatch ] || [ "$(date +%u)" = 3 ]; then python3 tools/maj.py | tee maj.txt; python3 tools/recettes.py || echo 'Recettes précédentes gardées'; else echo 'Repérage quotidien des stuffs' > maj.txt; fi
+      - name: Images manquantes
+        if: github.event_name != 'push'
+        continue-on-error: true # une image absente ne bloque rien
+        run: python3 -m pip install -q --break-system-packages pillow && python3 tools/images.py
       - name: Items vus dans les stuffs DofusDB
         if: github.event_name != 'push'
         continue-on-error: true
@@ -37,7 +41,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/data.js src/items.js src/meta.js src/stuffs.js src/patch.js src/recettes.js
+          git add assets/items src/data.js src/items.js src/meta.js src/stuffs.js src/patch.js src/recettes.js
           git diff --cached --quiet || { git commit -F maj.txt; git push; }
       - run: node build.js
       - uses: actions/configure-pages@v5

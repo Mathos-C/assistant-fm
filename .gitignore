@@ -5,3 +5,5 @@ maj.txt
 *.png
 *.webp
 *.jpg
+# Sauf les images du jeu, réduites (tools/images.py)
+!assets/items/*.webp
